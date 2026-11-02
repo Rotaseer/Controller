@@ -1,4 +1,4 @@
-import type { CredentialSummary, Fixture } from "./types";
+import type { CredentialSummary, Fixture, SecretSummary } from "./types";
 import rawFixture from "./demo/fixture.json";
 
 const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
@@ -41,4 +41,11 @@ export function clampStep(index: number, count: number): number {
 export function withStoryState(items: CredentialSummary[], credentialId: string | undefined, state: string | undefined): CredentialSummary[] {
   if (!credentialId) return items;
   return items.map((item) => (item.id === credentialId ? { ...item, rotationState: state ?? "" } : item));
+}
+
+// In the demo the story step carries the rows of the SyncedSecrets it changes.
+export function withStorySecrets(items: SecretSummary[], stepSecrets: SecretSummary[] | undefined): SecretSummary[] {
+  if (!stepSecrets?.length) return items;
+  const byName = new Map(stepSecrets.map((item) => [`${item.namespace}/${item.name}`, item]));
+  return items.map((item) => byName.get(`${item.namespace}/${item.name}`) ?? item);
 }

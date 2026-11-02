@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   GRADES, formatDay, formatTime, onRotation, readableTimes, readsAs, refName, rotationState,
   statusLabel, stepLabel, verdictAnswer, verdictLabel, verdictTone,
@@ -6,7 +6,10 @@ import {
 import { Id } from "./Id";
 import { ResourceMap } from "./ResourceMap";
 import { buildResourceMap, consumerAnchor } from "./mapData";
+import { convertCommands, shortVersion } from "./inventory";
+import { secretHref, sourceHref } from "./route";
 import type { Binding, Credential, Rotation, Settings } from "./types";
+import { Command, CopyButton, ProviderBadge } from "./ui";
 
 interface Props {
   credential: Credential;
@@ -14,29 +17,6 @@ interface Props {
   settings?: Settings;
   demo: boolean;
   now: Date;
-}
-
-function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [state, setState] = useState("");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState("Copied");
-    } catch {
-      setState("Copy failed");
-    }
-    window.setTimeout(() => setState(""), 2000);
-  };
-  return <button className="button small" onClick={copy}><span aria-live="polite">{state || label}</span></button>;
-}
-
-function Command({ text }: { text: string }) {
-  return (
-    <div className="command">
-      <pre tabIndex={0} aria-label="Command"><code>{text}</code></pre>
-      <CopyButton text={text} />
-    </div>
-  );
 }
 
 export function buildReceipt(credential: Credential, rotation: Rotation) {
@@ -80,6 +60,17 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
   const tone = verdictTone(plan.verdict);
   const consumers = credential.bindings.flatMap((binding) => binding.consumers.map((consumer) => ({ consumer, binding })));
   const namespaces = new Set(credential.bindings.map((binding) => binding.externalSecret.namespace));
+  const imported = credential.origin === "eso";
+  const kinds = [...new Set(credential.bindings.map((binding) => binding.externalSecret.kind || "ExternalSecret"))];
+  const syncedBy = kinds.map((kind) => {
+    const count = credential.bindings.filter((binding) => (binding.externalSecret.kind || "ExternalSecret") === kind).length;
+    return `${count} ${kind}${count === 1 ? "" : "s"}`;
+  }).join(" and ") || "Nothing";
+  const migrate = imported ? convertCommands(credential) : [];
+  const notes = (plan.notes ?? []).filter((note) => !(imported && note.startsWith("Imported from External Secrets Operator")));
+  const [sourceKind, ...sourceRest] = credential.key.storeRef.split("/");
+  const sourceLink = sourceKind === "ClusterSecretSource" && sourceRest.length === 1 ? sourceHref({ kind: sourceKind, name: sourceRest[0] })
+    : sourceKind === "SecretSource" && sourceRest.length === 2 ? sourceHref({ kind: sourceKind, namespace: sourceRest[0], name: sourceRest[1] }) : "";
   const parents = [...new Set(credential.bindings.flatMap((binding) => (binding.parent ? [binding.parent.name] : [])))];
   const adopted = rotation?.consumers.filter((proof) => proof.status === "adopted").length ?? 0;
   const retireStep = plan.steps.find((step) => step.kind === "retire");
@@ -98,7 +89,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
             <h3>
               <span className="sr-only">Step {step.order}. </span>{stepLabel(step.kind)}
               {step.target.kind !== "Credential" && <span className="step-target"><span className="step-target-kind">{step.target.kind}</span> <code>{refName(step.target)}</code></span>}
-              {step.automatic && <span className="step-auto">Automatic if Reloader runs</span>}
+              {step.automatic && <span className="step-auto">{imported ? "Automatic if Reloader runs" : "Automatic"}</span>}
             </h3>
             <p>{step.reason}</p>
             {step.automatic && <p className="auto-note">Run the command only if verification shows it did not restart.</p>}
@@ -107,14 +98,14 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         </li>
       ))}
       </ol>
-      {plan.notes && plan.notes.length > 0 && <ul className="notes">{plan.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+      {notes.length > 0 && <ul className="notes">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
     </>
   );
 
   return (
     <article className="credential">
       <header className="answer" id="answer">
-        <p className="crumb"><a href="#/">Credentials</a></p>
+        <p className="crumb"><a href="#/credentials">Credentials</a>{imported && <span className="origin-tag">Imported from ESO</span>}</p>
         <h1 tabIndex={-1}>Can I rotate <code>{credential.displayName}</code> now?</h1>
         <p className={`verdict-line tone-${tone}`}>
           <span className="verdict-tag">{verdictLabel(plan.verdict)}</span>
@@ -122,8 +113,8 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         </p>
         <dl className="facts">
           <div><dt>Stale window</dt><dd>{plan.maxStaleWindow || "Not known"}</dd></div>
-          <div><dt>Store</dt><dd><Id text={credential.key.storeRef} />{credential.key.region && <> in <code>{credential.key.region}</code></>}</dd></div>
-          <div><dt>Synced by</dt><dd>{credential.bindings.length} {credential.bindings.length === 1 ? "ExternalSecret" : "ExternalSecrets"}{parents.length > 0 && <> from ClusterExternalSecret <code>{parents.join(", ")}</code></>}</dd></div>
+          <div><dt>Source</dt><dd><span className="source-cell"><ProviderBadge provider={credential.key.provider} />{sourceLink ? <a href={sourceLink}><Id text={credential.key.storeRef} /></a> : <Id text={credential.key.storeRef} />}</span>{(credential.key.location || credential.key.region) && <span className="sub"><Id text={credential.key.location || credential.key.region} />{credential.key.mount && <>, mount <code>{credential.key.mount}</code></>}</span>}</dd></div>
+          <div><dt>Synced by</dt><dd>{syncedBy}{parents.length > 0 && <> from ClusterExternalSecret <code>{parents.join(", ")}</code></>}</dd></div>
           {credential.properties.length > 0 && <div><dt>Properties</dt><dd>{credential.properties.map((property) => <code key={property} className="ns">{property}</code>)}</dd></div>}
         </dl>
         {rotation && (
@@ -136,9 +127,18 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         )}
       </header>
 
+      {imported && (
+        <aside className="callout callout-migrate" aria-labelledby="migrate-title">
+          <h2 id="migrate-title">Migrate with rotaseer convert</h2>
+          <p>External Secrets Operator syncs this credential today. Rotaseer only reads its objects. Convert them into a SecretSource and SyncedSecrets, check the output, then apply it and remove the ESO objects.</p>
+          {migrate.map((command) => <Command key={command} text={command} />)}
+          <p className="sub">Add <code>--strict</code> to fail on any field it cannot convert. See the <a href="#/cli">CLI page</a> for a sample.</p>
+        </aside>
+      )}
+
       <section id="map" aria-labelledby="map-title">
         <h2 id="map-title">Resource map</h2>
-        <p className="lede">How the value flows from the store to each workload. Select a workload for details.</p>
+        <p className="lede">How the value flows from the provider to each workload. Select a workload for details.</p>
         <ResourceMap map={map} now={now} onSelect={(anchor) => scrollTo(anchor, true)} />
       </section>
 
@@ -148,7 +148,8 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         {consumers.length === 0 ? <p className="empty">No workload in scope reads this value.</p> : (
           <ul className="consumers">
             {consumers.map(({ consumer, binding }) => {
-              const effect = onRotation(consumer);
+              const effect = onRotation(consumer, binding.rollout);
+              const held = heldVersion(binding, rotation);
               const problems = bindingProblems(binding);
               const anchor = consumerAnchor(binding, consumer.workload);
               const first = !anchored.has(anchor);
@@ -161,7 +162,8 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
                   </div>
                   <div className="how">
                     <p>{readsAs(consumer)}, from Secret <code>{binding.targetSecret}</code>.</p>
-                    <p className="sub">Synced by <code>{refName(binding.externalSecret)}</code>, {binding.refreshPolicy === "OnChange" ? "refreshes only when the ExternalSecret changes" : binding.refreshPolicy === "CreatedOnce" ? "never refreshes after creation" : <>refreshes every <code>{binding.refreshInterval || "?"}</code></>}.</p>
+                    <p className="sub">Synced by {binding.externalSecret.kind || "ExternalSecret"} {binding.externalSecret.kind === "SyncedSecret" && binding.externalSecret.namespace ? <a href={secretHref(binding.externalSecret.namespace, binding.externalSecret.name)}><code>{refName(binding.externalSecret)}</code></a> : <code>{refName(binding.externalSecret)}</code>}, {binding.refreshPolicy === "OnChange" ? "refreshes only when the ExternalSecret changes" : binding.refreshPolicy === "CreatedOnce" ? "never refreshes after creation" : <>refreshes every <code>{binding.refreshInterval || "?"}</code></>}{binding.rollout && <>, rollout {binding.rollout}</>}.</p>
+                    {held.version && <p className="sub">Holds version <code title={held.version}>{shortVersion(held.version)}</code>{held.at && <> since {formatTime(held.at, now)}</>}.</p>}
                   </div>
                   <div className={`effect effect-${problems.length ? "blocked" : effect.tone}`}>
                     <p>{effect.text}</p>
@@ -181,7 +183,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
       <section id="plan" aria-labelledby="plan-title">
         <h2 id="plan-title">Rotation plan</h2>
         {rotation ? <details className="plan-fold"><summary>Show the {plan.steps.length} steps</summary>{steps}</details> : <>
-          <p className="lede">Run these by hand, in order. Rotaseer prints the commands and never runs them.</p>
+          <p className="lede">Run these by hand, in order. The server prints the commands and never runs them.</p>
           {steps}
         </>}
       </section>
@@ -192,7 +194,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
             <h2 id="verification-title">Verification</h2>
             <p className="lede">
               {rotation.newVersion
-                ? <>Version <code>{rotation.newVersion.slice(0, 8)}</code> became current at {formatTime(rotation.t0, now)}.</>
+                ? <>Version <code>{shortVersion(rotation.newVersion)}</code> became current at {formatTime(rotation.t0, now)}{rotation.oldVersion && <>, replacing <code>{shortVersion(rotation.oldVersion)}</code></>}.</>
                 : <>ESO reported the new value at {formatTime(rotation.t0, now)}. The provider version is unknown without AWS metadata.</>}{" "}
               Checked at {formatTime(rotation.evaluatedAt, now)}.
             </p>
@@ -203,6 +205,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
                   <span className={binding.status === "updated" ? "ok" : "pending"}>
                     {binding.status === "updated" && binding.updatedAt ? `updated at ${formatTime(binding.updatedAt, now)}` : statusLabel(binding.status).toLowerCase()}
                   </span>
+                  {binding.version && <span className="sub-inline">holds <code title={binding.version}>{shortVersion(binding.version)}</code></span>}
                 </li>
               ))}
             </ul>
@@ -226,7 +229,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
             <h2 id="retire-title">Retire</h2>
             {rotation.retire.recommended ? (
               <>
-                <p className="retire-yes"><strong>Retire recommended.</strong> Every consumer adopted with grade B or better, the soak time passed, and the old version shows no access after adoption.</p>
+                <p className="retire-yes"><strong>Retire recommended.</strong> Every consumer adopted with grade B or better and the soak time passed.{rotation.oldVersion && <> Version <code>{shortVersion(rotation.oldVersion)}</code> can go.</>}</p>
                 {retireCommand && <Command text={retireCommand} />}
                 {retireCommand.includes(OLD_VERSION_PLACEHOLDER) && <p className="sub">Replace {OLD_VERSION_PLACEHOLDER} with the previous version id from the provider.</p>}
               </>
@@ -256,7 +259,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
       ) : !demo ? (
         <section id="verification" aria-labelledby="verification-title">
           <h2 id="verification-title">Verification</h2>
-          <p className="lede">No rotation seen yet. Tracking starts when ESO reports an Updated event for one of these ExternalSecrets.</p>
+          <p className="lede">{imported ? "No rotation seen yet. Tracking starts when ESO reports an Updated event for one of these ExternalSecrets." : "No rotation seen yet. Tracking starts when a SyncedSecret syncs a new provider version."}</p>
           {settings?.verification?.message && <p className="notes">{settings.verification.message}</p>}
         </section>
       ) : null}
@@ -270,4 +273,11 @@ function bindingProblems(binding: Binding): string[] {
   if (binding.versionPin) problems.push(`Pinned to version ${binding.versionPin}, so it will not pick up a new value.`);
   if (binding.refreshPolicy === "CreatedOnce") problems.push("Refresh policy CreatedOnce never syncs again.");
   return problems;
+}
+
+// The version a binding holds, taken from the rotation when one is in progress.
+export function heldVersion(binding: Binding, rotation: Rotation | null): { version?: string; at?: string } {
+  const proof = rotation?.bindings.find((item) => refName(item.externalSecret) === refName(binding.externalSecret));
+  if (proof?.version) return { version: proof.version, at: proof.status === "updated" ? proof.updatedAt : binding.syncedAt };
+  return { version: binding.syncedVersion, at: binding.syncedAt };
 }

@@ -13,8 +13,8 @@ function socialPreview(siteUrl?: string): Plugin {
       return [
         { tag: "link", attrs: { rel: "canonical", href: url }, injectTo: "head" },
         meta({ property: "og:type", content: "website" }),
-        meta({ property: "og:title", content: "Rotaseer: can I rotate this credential now?" }),
-        meta({ property: "og:description", content: "For one credential, see which workloads use it, the steps to rotate it, and proof that each one picked up the new value. It never reads secret values." }),
+        meta({ property: "og:title", content: "Rotaseer: every secret from your cloud and cluster in one place" }),
+        meta({ property: "og:description", content: "Rotaseer syncs secrets from AWS, Azure, Vault and Google Cloud into Kubernetes Secrets, shows where each one lives and who reads it without showing values, and encrypts files on your machine." }),
         meta({ property: "og:url", content: url }),
         meta({ property: "og:image", content: `${url}og-image.png` }),
         meta({ property: "og:image:width", content: "1200" }),

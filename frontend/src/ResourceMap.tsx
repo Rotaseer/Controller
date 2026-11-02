@@ -134,7 +134,7 @@ export function ResourceMap(props: Props) {
         ))}
       </ul>
       <div className="sr-only">
-        <p>Connections, from the store key to each workload:</p>
+        <p>Connections, from the remote key to each workload:</p>
         <ul>{map.edges.map((edge) => <li key={edge.id}>{edge.label}</li>)}</ul>
       </div>
     </>

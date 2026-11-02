@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import rawFixture from "./demo/fixture.json";
-import { clampStep, loadFixture, shiftTimestamps, storyOffset } from "./demo";
+import { clampStep, loadFixture, shiftTimestamps, storyOffset, withStorySecrets } from "./demo";
 import type { Fixture } from "./types";
 
 const raw = rawFixture as unknown as Fixture;
@@ -49,5 +49,17 @@ describe("story navigation", () => {
     expect(story[0].rotation).toBeNull();
     expect(story.slice(1).every((step) => step.rotation?.credentialId === step.credentialId)).toBe(true);
     expect(story[4].rotation?.retire.recommended).toBe(true);
+  });
+});
+
+describe("story secrets", () => {
+  it("swaps in the two orders-db rows of each step", () => {
+    const step = raw.story[2];
+    const rows = withStorySecrets(raw.secrets, step.secrets);
+    expect(rows).toHaveLength(raw.secrets.length);
+    const held = rows.filter((row) => row.name === "orders-db").map((row) => row.syncedVersions[0].version.slice(0, 8));
+    expect(held).toEqual(["7f3c9a2e", "7f3c9a2e"]);
+    expect(withStorySecrets(raw.secrets, undefined)).toBe(raw.secrets);
+    expect(raw.story.every((item) => item.secrets?.length === 2)).toBe(true);
   });
 });

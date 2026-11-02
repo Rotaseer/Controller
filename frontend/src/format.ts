@@ -52,7 +52,7 @@ export function readsAs(consumer: Consumer): string {
 }
 
 // What happens to a consumer when the value changes, in one sentence.
-export function onRotation(consumer: Consumer): { text: string; tone: "ok" | "act" | "blocked" } {
+export function onRotation(consumer: Consumer, rollout?: string): { text: string; tone: "ok" | "act" | "blocked" } {
   const kind = consumer.workload.kind;
   const fileOrEnv = consumer.mode === "env" || consumer.mode === "envFrom" || consumer.mode === "subPath";
   const needsRestart = fileOrEnv || (consumer.mode === "volume" && consumer.reloadHint !== "hot");
@@ -62,6 +62,9 @@ export function onRotation(consumer: Consumer): { text: string; tone: "ok" | "ac
   if (consumer.mode === "csi") return { text: "Read by a CSI driver. Rotaseer cannot tell when it reads the value again.", tone: "blocked" };
   if ((kind === "Pod" || kind === "Job") && needsRestart) {
     return { text: "No controller to restart. Wait for it to finish, or delete it by hand.", tone: "blocked" };
+  }
+  if (rollout === "Auto" && needsRestart && ["Deployment", "StatefulSet", "DaemonSet"].includes(kind)) {
+    return { text: "Rotaseer restarts it after the sync, because rollout is Auto. Verification confirms it.", tone: "ok" };
   }
   if (consumer.reloadHint === "reloader" && needsRestart) return { text: "If Reloader runs in this cluster, it restarts it after the Secret changes. Verification confirms it.", tone: "ok" };
   if (consumer.mode === "subPath") return { text: "The file never updates. It keeps the old value until you restart it.", tone: "act" };
@@ -102,7 +105,7 @@ export function statusLabel(status: string): string {
 }
 
 const states: Record<string, string> = {
-  PENDING_SYNC: "waiting for ESO to sync",
+  PENDING_SYNC: "waiting for the sync",
   SYNCED: "synced",
   CONSUMERS_PENDING: "waiting for consumers",
   VERIFIED: "verified for every consumer",

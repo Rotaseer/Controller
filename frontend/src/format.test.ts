@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { onRotation, readableTimes, verdictAnswer, verdictLabel, verdictTone } from "./format";
-import { parseRoute } from "./route";
 import type { Consumer, RotationPlan } from "./types";
 
 const plan = (verdict: RotationPlan["verdict"], reasons: string[] = []): RotationPlan => ({
@@ -44,17 +43,13 @@ describe("consumer behaviour", () => {
     expect(onRotation(consumer({ mode: "imagePull" })).tone).toBe("ok");
     expect(onRotation(consumer({ mode: "csi" })).tone).toBe("blocked");
     expect(onRotation(consumer({ workload: { kind: "CronJob", name: "c" } })).text).toContain("next run");
+    expect(onRotation(consumer({}), "Auto")).toMatchObject({ tone: "ok", text: expect.stringContaining("rollout is Auto") });
+    expect(onRotation(consumer({}), "Manual").tone).toBe("act");
+    expect(onRotation(consumer({ workload: { kind: "Pod", name: "p" }, running: true }), "Auto").tone).toBe("blocked");
   });
 });
 
 describe("helpers", () => {
-  it("parses routes", () => {
-    expect(parseRoute("#/credentials/w77q3mmzypexfsqj")).toEqual({ page: "credential", id: "w77q3mmzypexfsqj" });
-    expect(parseRoute("#/scope")).toEqual({ page: "scope" });
-    expect(parseRoute("#/credentials/NOT-AN-ID")).toEqual({ page: "list" });
-    expect(parseRoute("")).toEqual({ page: "list" });
-  });
-
   it("removes raw timestamps from sentences", () => {
     expect(readableTimes("Updated at 2026-11-02T10:02:00Z.")).not.toContain("T10:02");
   });

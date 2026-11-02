@@ -1,7 +1,8 @@
 import { refName, statusLabel } from "./format";
+import { shortVersion, spaced } from "./inventory";
 import type { Binding, Consumer, Credential, ObjectRef, Rotation } from "./types";
 
-// How the value flows from the store key to each workload, as a tree.
+// How the value flows from the remote key to each workload, as a tree.
 // Pure data: the component decides how to draw it.
 
 export type Tone = "idle" | "ok" | "pending" | "failed";
@@ -63,7 +64,7 @@ function modeChip(consumers: Consumer[]): string {
 
 function bindingState(binding: Binding, rotation: Rotation | null): { chip: string; tone: Tone; at?: string } {
   const sync = binding.syncState?.toLowerCase() ?? "";
-  if (sync === "failed") return { chip: "Sync failing", tone: "failed" };
+  if (sync === "failed") return { chip: binding.syncReason && binding.syncReason !== "Synced" ? `Sync failing, ${spaced(binding.syncReason).toLowerCase()}` : "Sync failing", tone: "failed" };
   if (binding.versionPin) return { chip: "Pinned version", tone: "failed" };
   if (binding.refreshPolicy === "CreatedOnce") return { chip: "Never refreshes", tone: "failed" };
   if (rotation) {
@@ -73,8 +74,19 @@ function bindingState(binding: Binding, rotation: Rotation | null): { chip: stri
     if (proof.status === "weak_sync") return { chip: "Weak sync signal", tone: "pending" };
     return { chip: statusLabel(proof.status), tone: "pending" };
   }
-  if (!sync || sync === "healthy" || sync === "synced") return { chip: "Synced", tone: "idle" };
+  if (!sync || sync === "healthy" || sync === "synced") return { chip: binding.rollout ? `Synced, rollout ${binding.rollout}` : "Synced", tone: "idle" };
+  if (sync === "unknown") return { chip: "Not reported yet", tone: "idle" };
   return { chip: `Sync ${sync}`, tone: "idle" };
+}
+
+// The version id the Secret holds, never the value.
+function secretState(binding: Binding, rotation: Rotation | null): { chip: string; tone: Tone } {
+  const proof = rotation?.bindings.find((item) => refName(item.externalSecret) === refName(binding.externalSecret));
+  const version = rotation ? proof?.version : binding.syncedVersion;
+  if (!version) return { chip: "Value not shown", tone: "idle" };
+  const chip = `Holds version ${shortVersion(version)}`;
+  if (!rotation || !rotation.newVersion) return { chip, tone: "idle" };
+  return { chip, tone: version === rotation.newVersion ? "ok" : "pending" };
 }
 
 // The verifier grades no proof for a workload that holds no copy of the value.
@@ -103,6 +115,7 @@ function proofTone(status: string): Tone {
 function storeState(rotation: Rotation | null): { chip: string; tone: Tone; at?: string } {
   if (!rotation) return { chip: "No rotation seen", tone: "idle" };
   if (rotation.retire.recommended) return { chip: "Old version can retire", tone: "ok" };
+  if (rotation.newVersion) return { chip: `New version ${shortVersion(rotation.newVersion)}`, tone: "ok", at: rotation.t0 };
   return { chip: "Changed", tone: "ok", at: rotation.t0 };
 }
 
@@ -126,7 +139,7 @@ export function buildResourceMap(credential: Credential, rotation: Rotation | nu
   const storeId = "store";
   const store = storeState(rotation);
   const storeNode: MapNode = {
-    id: storeId, kind: "store", label: "Store key", name: credential.key.key, meta: credential.key.storeRef,
+    id: storeId, kind: "store", label: "Remote key", name: credential.key.key, meta: credential.key.storeRef,
     ...store, column: col.store, row: 0, span: 1,
   };
   nodes.push(storeNode);
@@ -153,13 +166,13 @@ export function buildResourceMap(credential: Credential, rotation: Rotation | nu
       const esName = refName(es);
       const state = bindingState(binding, rotation);
       const esNode: MapNode = {
-        id: `es:${esName}`, parent: parentNode?.id ?? storeId, kind: "external", label: "ExternalSecret",
+        id: `es:${esName}`, parent: parentNode?.id ?? storeId, kind: "external", label: es.kind || "ExternalSecret",
         name: es.name, meta: es.namespace ? `in ${es.namespace}` : undefined, ...state, column: col.external, row, span: 1,
       };
       const secretName = es.namespace ? `${es.namespace}/${binding.targetSecret}` : binding.targetSecret;
       const secretNode: MapNode = {
         id: `secret:${esName}`, parent: esNode.id, kind: "secret", label: "Secret", name: binding.targetSecret,
-        meta: es.namespace ? `in ${es.namespace}` : undefined, chip: "Value not read", tone: "idle", column: col.secret, row, span: 1,
+        meta: es.namespace ? `in ${es.namespace}` : undefined, ...secretState(binding, rotation), column: col.secret, row, span: 1,
       };
       nodes.push(esNode, secretNode);
       children.push({ node: esNode, ref: esName });
@@ -187,7 +200,7 @@ export function buildResourceMap(credential: Credential, rotation: Rotation | nu
       if (row === start) row += 1;
       esNode.row = secretNode.row = start;
       esNode.span = secretNode.span = row - start;
-      link(esNode, secretNode, esNode, `ExternalSecret ${esName} writes Secret ${secretName}`);
+      link(esNode, secretNode, esNode, `${esNode.label} ${esName} writes Secret ${secretName}`);
     }
 
     if (parentNode) {
@@ -198,10 +211,10 @@ export function buildResourceMap(credential: Credential, rotation: Rotation | nu
       else if (!rotation) parentNode.chip = `Owns ${children.length}`;
       else if (updated === children.length) Object.assign(parentNode, { chip: `${updated} of ${children.length} updated`, tone: "ok" });
       else Object.assign(parentNode, { chip: `${updated} of ${children.length} updated`, tone: "pending" });
-      link(storeNode, parentNode, parentNode, `ClusterExternalSecret ${parentNode.name} reads store key ${storeNode.name}`);
+      link(storeNode, parentNode, parentNode, `ClusterExternalSecret ${parentNode.name} reads remote key ${storeNode.name}`);
       for (const child of children) link(parentNode, child.node, child.node, `ClusterExternalSecret ${parentNode.name} creates ExternalSecret ${child.ref}`);
     } else {
-      for (const child of children) link(storeNode, child.node, child.node, `ExternalSecret ${child.ref} reads store key ${storeNode.name}`);
+      for (const child of children) link(storeNode, child.node, child.node, `${child.node.label} ${child.ref} reads remote key ${storeNode.name}`);
     }
   }
 

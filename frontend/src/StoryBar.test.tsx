@@ -37,6 +37,21 @@ describe("story bar", () => {
 
     act(() => button("Back").click());
     expect(count()).toBe("Step 4 of 5");
+    expect(container.querySelector(".story-command pre")!.textContent).toBe(story[3].command);
+    expect(container.querySelector(".story-open")).toBeNull();
     act(() => root.unmount());
+  });
+});
+
+describe("story bar away from the credential", () => {
+  it("links back to the story credential", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(<StoryBar steps={story} index={0} onChange={() => {}} away />));
+    expect(host.querySelector<HTMLAnchorElement>(".story-open")!.getAttribute("href")).toBe(`#/credentials/${story[0].credentialId}`);
+    expect(host.querySelector(".story-command")).toBeNull();
+    act(() => root.unmount());
+    host.remove();
   });
 });
