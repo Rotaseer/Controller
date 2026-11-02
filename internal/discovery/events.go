@@ -28,6 +28,9 @@ type EventTracker struct {
 	client     kubernetes.Interface
 	namespaces []string
 	retry      time.Duration
+	selector   string
+	handle     func(*corev1.Event)
+	count      func() int
 
 	mu       sync.Mutex
 	updated  map[model.ObjectRef]time.Time
@@ -36,10 +39,22 @@ type EventTracker struct {
 }
 
 func NewEventTracker(client kubernetes.Interface, namespaces []string) *EventTracker {
+	t := newWatcher(client, namespaces, updatedEventSelector)
+	t.handle = t.record
+	t.count = func() int {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return len(t.updated)
+	}
+	return t
+}
+
+func newWatcher(client kubernetes.Interface, namespaces []string, selector string) *EventTracker {
 	return &EventTracker{
 		client:     client,
 		namespaces: append([]string(nil), namespaces...),
 		retry:      30 * time.Second,
+		selector:   selector,
 		updated:    map[model.ObjectRef]time.Time{},
 		watching:   map[string]bool{},
 		listed:     map[string]bool{},
@@ -82,7 +97,7 @@ func (t *EventTracker) watchNamespace(ctx context.Context, namespace string) {
 func (t *EventTracker) watch(ctx context.Context, namespace, resourceVersion string) error {
 	timeout := watchTimeoutSeconds
 	watcher, err := t.client.CoreV1().Events(namespace).Watch(ctx, metav1.ListOptions{
-		FieldSelector: updatedEventSelector, ResourceVersion: resourceVersion, TimeoutSeconds: &timeout,
+		FieldSelector: t.selector, ResourceVersion: resourceVersion, TimeoutSeconds: &timeout,
 	})
 	if err != nil {
 		return err
@@ -100,7 +115,7 @@ func (t *EventTracker) watch(ctx context.Context, namespace, resourceVersion str
 			switch item.Type {
 			case watch.Added, watch.Modified:
 				if event, ok := item.Object.(*corev1.Event); ok {
-					t.record(event)
+					t.handle(event)
 				}
 			case watch.Error:
 				// Usually an expired resource version. Listing again recovers.
@@ -113,7 +128,7 @@ func (t *EventTracker) watch(ctx context.Context, namespace, resourceVersion str
 func (t *EventTracker) list(ctx context.Context, namespace string) (string, error) {
 	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	events, err := t.client.CoreV1().Events(namespace).List(listCtx, metav1.ListOptions{FieldSelector: updatedEventSelector})
+	events, err := t.client.CoreV1().Events(namespace).List(listCtx, metav1.ListOptions{FieldSelector: t.selector})
 	t.mu.Lock()
 	t.listed[namespace] = err == nil
 	t.mu.Unlock()
@@ -121,7 +136,7 @@ func (t *EventTracker) list(ctx context.Context, namespace string) (string, erro
 		return "", err
 	}
 	for i := range events.Items {
-		t.record(&events.Items[i])
+		t.handle(&events.Items[i])
 	}
 	return events.ResourceVersion, nil
 }
@@ -208,6 +223,7 @@ func (t *EventTracker) Updated() map[model.ObjectRef]time.Time {
 // Status is watching when every namespace has a watch, polling when the
 // namespaces without one can still be listed, and unavailable otherwise.
 func (t *EventTracker) Status() model.EventsStatus {
+	tracked := t.count()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := "watching"
@@ -223,5 +239,5 @@ func (t *EventTracker) Status() model.EventsStatus {
 		}
 		state = "polling"
 	}
-	return model.EventsStatus{State: state, Tracked: len(t.updated)}
+	return model.EventsStatus{State: state, Tracked: tracked}
 }

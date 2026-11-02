@@ -4,17 +4,31 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
+func build(t *testing.T) Fixture {
+	t.Helper()
+	fixture, err := Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
 func TestStoryFollowsTheDemoScript(t *testing.T) {
-	fixture := Build()
+	fixture := build(t)
 	if len(fixture.Story) != 5 || fixture.Story[0].Rotation != nil {
 		t.Fatalf("expected 5 steps with no rotation in the first: %#v", fixture.Story)
 	}
 	verdicts := map[string]bool{}
+	origins := map[string]int{}
 	for _, item := range fixture.Credentials {
 		verdicts[item.Verdict] = true
+		origins[item.Origin]++
 		if _, ok := fixture.Details[item.ID]; !ok {
 			t.Fatalf("list item %s has no detail", item.ID)
 		}
@@ -24,21 +38,44 @@ func TestStoryFollowsTheDemoScript(t *testing.T) {
 			t.Errorf("the list should show a %s credential", verdict)
 		}
 	}
+	if origins[model.OriginESO] != 1 || origins[model.OriginRotaseer] < 6 {
+		t.Fatalf("the demo shows rotaseer credentials and one import from ESO: %v", origins)
+	}
+	providers := map[string]bool{}
+	for _, source := range fixture.Sources {
+		providers[source.Provider] = true
+	}
+	if len(fixture.Sources) != 4 || !providers["aws"] || !providers["azure"] || !providers["vault"] || !providers["gcp"] {
+		t.Fatalf("the demo has four sources, one per cloud: %#v", fixture.Sources)
+	}
+	if len(fixture.Secrets) != 8 {
+		t.Fatalf("the demo has 8 SyncedSecrets, got %d", len(fixture.Secrets))
+	}
+
 	orders := fixture.Details[fixture.Story[0].CredentialID]
-	if orders.DisplayName != "prod/orders-db" || orders.Plan.Verdict != "NEEDS_STEPS" || len(orders.Bindings) != 2 {
+	if orders.DisplayName != "prod/orders-db" || orders.Origin != model.OriginRotaseer || orders.Plan.Verdict != "NEEDS_STEPS" || len(orders.Bindings) != 2 {
 		t.Fatalf("unexpected demo credential: %#v", orders)
 	}
-	var syncs []string
+	var syncs, restarts []string
 	for _, step := range orders.Plan.Steps {
-		if step.Kind == "force_sync" {
-			syncs = append(syncs, step.Target.Kind+"/"+step.Target.Name)
+		switch step.Kind {
+		case "force_sync":
+			syncs = append(syncs, step.Target.Namespace+"/"+step.Target.Name)
+		case "restart":
+			restarts = append(restarts, step.Target.Name)
 		}
 	}
-	if len(syncs) != 1 || syncs[0] != "ClusterExternalSecret/orders-db" {
-		t.Fatalf("the demo must force-sync through the parent once: %v", syncs)
+	if strings.Join(syncs, ",") != "billing/orders-db,checkout/orders-db" || strings.Join(restarts, ",") != "invoice-worker" {
+		t.Fatalf("the plan force-syncs both and restarts only the Manual consumer: %v %v", syncs, restarts)
 	}
-	if fixture.Settings["eventsWatch"].(map[string]interface{})["enabled"] != true {
-		t.Fatal("the demo settings should show the event watcher on")
+	if !strings.HasPrefix(fixture.Story[1].Command, "rotaseer put --source ClusterSecretSource/aws-prod") {
+		t.Fatalf("step 2 runs rotaseer put: %q", fixture.Story[1].Command)
+	}
+	if message, _ := fixture.Settings["verification"].(map[string]interface{})["message"].(string); !strings.Contains(message, "simulated") {
+		t.Errorf("the demo must mark grade A as simulated: %q", message)
+	}
+	if fixture.Settings["syncEventsWatch"].(map[string]interface{})["enabled"] != true {
+		t.Fatal("the demo settings should show the Synced event watcher on")
 	}
 
 	grades := func(step int) map[string]string {
@@ -65,9 +102,38 @@ func TestStoryFollowsTheDemoScript(t *testing.T) {
 		if rotation.State != want[step].state || got["checkout-api"] != want[step].checkout || got["invoice-worker"] != want[step].invoice {
 			t.Errorf("step %d: state %s, grades %v", step+1, rotation.State, got)
 		}
+		if rotation.NewVersion != newVersion || rotation.OldVersion != oldVersion {
+			t.Errorf("step %d: versions must be exact, got %s and %s", step+1, rotation.NewVersion, rotation.OldVersion)
+		}
+	}
+	for _, row := range fixture.Story[2].Secrets {
+		if row.SyncedVersions[0].Version != newVersion {
+			t.Fatalf("after the sync both SyncedSecrets hold the new version: %#v", row)
+		}
 	}
 	if !fixture.Story[4].Rotation.Retire.Recommended || fixture.Story[3].Rotation.Retire.Recommended {
 		t.Fatal("retire must be recommended only after the soak")
+	}
+	if !strings.Contains(fixture.Story[4].Command, oldVersion) {
+		t.Fatalf("the retire command names the old version: %s", fixture.Story[4].Command)
+	}
+}
+
+func TestCLIDemoRoundTrips(t *testing.T) {
+	cli := build(t).CLI
+	if cli.Decrypted != cli.Plain || cli.Decrypted != demoFile {
+		t.Fatalf("decrypt must give back the plain file:\n%s", cli.Decrypted)
+	}
+	for _, secret := range []string{"demo-password-not-real", "sk_demo_not_a_real_key"} {
+		if strings.Contains(cli.Encrypted, secret) {
+			t.Fatalf("%s is not encrypted", secret)
+		}
+	}
+	if !strings.Contains(cli.Encrypted, "host: orders-db.internal.northwind.example") || !strings.Contains(cli.Encrypted, cli.Recipient) {
+		t.Fatal("keys outside the regex stay readable and the recipient is listed")
+	}
+	if !strings.Contains(cli.Convert.Output, "kind: SyncedSecret") || !strings.Contains(cli.Convert.Output, "kind: ClusterSecretSource") {
+		t.Fatalf("convert must produce rotaseer objects:\n%s", cli.Convert.Output)
 	}
 }
 
@@ -83,7 +149,7 @@ func TestWriteFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"credentials", "details", "settings", "story"} {
+	for _, key := range []string{"credentials", "details", "sources", "secrets", "settings", "story", "cli"} {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("fixture is missing %s", key)
 		}

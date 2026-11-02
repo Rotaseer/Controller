@@ -30,6 +30,7 @@ jobs:
         run: |
           go test ./...
           go vet ./...
+          test -z "$(gofmt -l .)"
       - name: Frontend tests and production build
         working-directory: frontend
         run: |
@@ -38,15 +39,16 @@ jobs:
           npm run build
       - name: Validate Helm chart and Secret-free RBAC
         run: |
-          helm lint deploy/helm/credential-rotation-readiness
-          helm template crr deploy/helm/credential-rotation-readiness --namespace crr-system > /tmp/crr-chart.yaml
+          helm lint deploy/helm/rotaseer
+          helm template rotaseer deploy/helm/rotaseer --namespace rotaseer > /tmp/rotaseer-chart.yaml
           # yq and jq come with the ubuntu-latest runner image.
-          bash scripts/check-chart-rbac.sh /tmp/crr-chart.yaml
+          bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart.yaml
       - name: Build container image
         run: docker build --tag rotaseer:ci .
 
-  kind-eso-integration:
+  kind-e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -63,8 +65,9 @@ jobs:
         run: |
           go install sigs.k8s.io/kind@v0.33.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Smoke-test real ESO discovery
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes jq
-          bash scripts/kind-integration.sh
+      # Builds the image, installs the chart, runs Vault in dev mode and checks
+      # sync, rollout, grades, RBAC, put and convert. ESO itself is not
+      # installed: the import view only reads ESO objects, so the script
+      # applies small ESO CRDs and a few objects instead.
+      - name: End to end test on Kind
+        run: bash scripts/kind-integration.sh

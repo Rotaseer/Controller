@@ -1,0 +1,222 @@
+# The end to end scenario. Two namespaces read the same Vault key through
+# their own SecretSource: checkout restarts its consumer by itself (rollout
+# Auto), billing waits for a person (rollout Manual). A fake
+# ClusterSecretSource feeds a second Secret in billing.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: checkout
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: billing
+---
+# The controller asks for a token of this ServiceAccount and logs in to Vault
+# with it. The Vault role is bound to this name in both namespaces.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-auth
+  namespace: checkout
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-auth
+  namespace: billing
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: vault
+  namespace: checkout
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc:8200
+      mount: secret
+      auth:
+        kubernetes:
+          role: orders-reader
+          serviceAccount: vault-auth
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: vault
+  namespace: billing
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc:8200
+      mount: secret
+      auth:
+        kubernetes:
+          role: orders-reader
+          serviceAccount: vault-auth
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: ClusterSecretSource
+metadata:
+  name: demo-fake
+spec:
+  provider:
+    fake:
+      data:
+        - key: api-token
+          value: e2e-fake-token-first
+          version: "1"
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: orders-db
+  namespace: checkout
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: vault
+  refreshInterval: 1h
+  target:
+    name: orders-db
+  data:
+    - secretKey: password
+      remoteRef:
+        key: orders-db
+        property: password
+  rollout:
+    strategy: Auto
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: orders-db
+  namespace: billing
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: vault
+  refreshInterval: 1h
+  target:
+    name: orders-db
+  data:
+    - secretKey: password
+      remoteRef:
+        key: orders-db
+        property: password
+  rollout:
+    strategy: Manual
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: api-token
+  namespace: billing
+spec:
+  sourceRef:
+    kind: ClusterSecretSource
+    name: demo-fake
+  refreshInterval: 1h
+  data:
+    - secretKey: token
+      remoteRef:
+        key: api-token
+---
+# A Secret made by hand. The controller must refuse to take it over.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hand-made
+  namespace: checkout
+stringData:
+  note: not managed by rotaseer
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: takeover
+  namespace: checkout
+spec:
+  sourceRef:
+    kind: ClusterSecretSource
+    name: demo-fake
+  target:
+    name: hand-made
+  data:
+    - secretKey: token
+      remoteRef:
+        key: api-token
+---
+# Reads the password as an environment variable.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: checkout
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checkout-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: checkout-api
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.36.1
+          command: ["sh", "-c", "sleep 86400"]
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: orders-db
+                  key: password
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+---
+# Reads the password as a file through subPath, which never updates in place.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invoice-worker
+  namespace: billing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: invoice-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: invoice-worker
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.36.1
+          command: ["sh", "-c", "sleep 86400"]
+          env:
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: api-token
+                  key: token
+          volumeMounts:
+            - name: db
+              mountPath: /etc/orders/password
+              subPath: password
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+      volumes:
+        - name: db
+          secret:
+            secretName: orders-db

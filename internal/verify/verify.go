@@ -30,6 +30,7 @@ type Observation struct {
 	NewestPodStart      *time.Time // used for CronJobs, whose pods are not long running
 	RolloutComplete     bool
 	LastReloadedAt      *time.Time // Reloader last-reloaded-from time
+	RestartedAt         *time.Time // rotaseer.io/restarted-at, set by the Rotaseer controller
 	VerifyStatus        int        // HTTP status from the rotaseer.io/verify URL, 0 when not checked
 	VerifyCheckedAt     *time.Time
 	ObservedAt          time.Time // when this state was seen
@@ -40,8 +41,11 @@ type Input struct {
 	T0         time.Time
 	NewVersion string
 	OldVersion string
-	// Updated holds the ESO Updated event time per ExternalSecret.
+	// Updated holds the ESO Updated event time per ExternalSecret, or the time
+	// a SyncedSecret first synced the new version.
 	Updated map[model.ObjectRef]time.Time
+	// Versions holds the provider version each SyncedSecret holds now.
+	Versions map[model.ObjectRef]string
 	// RefreshTimes holds status.refreshTime per ExternalSecret. It is weak proof only.
 	RefreshTimes           map[model.ObjectRef]time.Time
 	Consumers              map[model.ObjectRef]Observation
@@ -78,7 +82,7 @@ func Evaluate(in Input) model.Rotation {
 	synced := map[model.ObjectRef]syncProof{}
 	pendingSync, updatedCount := 0, 0
 	for _, binding := range in.Credential.Bindings {
-		proof := model.BindingProof{ExternalSecret: binding.ExternalSecret, Status: "pending_sync"}
+		proof := model.BindingProof{ExternalSecret: binding.ExternalSecret, Status: "pending_sync", Version: in.Versions[binding.ExternalSecret]}
 		if at, ok := in.Updated[binding.ExternalSecret]; ok && !at.Before(in.T0) {
 			at := at
 			proof.Status, proof.UpdatedAt = "updated", &at
@@ -103,7 +107,10 @@ func Evaluate(in Input) model.Rotation {
 		rotation.Consumers = append(rotation.Consumers, grade(in, consumer, synced))
 	}
 
-	if in.NewVersion == "" {
+	switch {
+	case in.NewVersion == "" && rotaseer(in):
+		notes = append(notes, "This provider gave no version id. T0 is the earliest sync that changed the Secret.")
+	case in.NewVersion == "":
 		notes = append(notes, "The provider version is unknown without AWS metadata. T0 is the earliest ESO Updated event of this rotation.")
 	}
 	rotation.Retire = retire(in, rotation, notes)
@@ -243,7 +250,7 @@ func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.Con
 	for _, es := range w.bindings {
 		sp, ok := synced[es]
 		if !ok {
-			return result("pending_sync", "D", "No Updated event for "+name(es)+" since "+stamp(in.T0)+".")
+			return result("pending_sync", "D", pendingSyncEvidence(in, es))
 		}
 		weak = weak || sp.weak
 		if sp.at.After(syncAt) {
@@ -253,7 +260,14 @@ func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.Con
 	if weak {
 		return result("unknown", "D", "Only weak sync proof: refreshTime is after the rotation, but no Updated event was seen.")
 	}
-	proof.Evidence = append(proof.Evidence, "Secret updated at "+stamp(syncAt)+".")
+	if rotaseer(in) && in.NewVersion != "" {
+		proof.Evidence = append(proof.Evidence, "Secret synced version "+in.NewVersion+" at "+stamp(syncAt)+".")
+	} else {
+		proof.Evidence = append(proof.Evidence, "Secret updated at "+stamp(syncAt)+".")
+	}
+	if obs.RestartedAt != nil && !obs.RestartedAt.Before(syncAt) {
+		proof.Evidence = append(proof.Evidence, "Rotaseer restarted it at "+stamp(*obs.RestartedAt)+".")
+	}
 
 	verifiedAfter := func(at time.Time) bool {
 		return obs.VerifyCheckedAt != nil && !obs.VerifyCheckedAt.Before(at) && obs.VerifyStatus >= 200 && obs.VerifyStatus < 300
@@ -313,6 +327,12 @@ func retire(in Input, rotation model.Rotation, notes []string) model.RetireDecis
 			"ESO reads the value with its own role, so provider access logs cannot show which workload still uses the old version.",
 		),
 	}
+	if rotaseer(in) {
+		decision.Notes = append(notes,
+			"Rotaseer knows the exact version each SyncedSecret holds. Readers outside the scanned namespaces are not seen.",
+			"The controller reads the value with its own identity, so provider access logs cannot show which workload still uses the old version.",
+		)
+	}
 	for _, binding := range rotation.Bindings {
 		if binding.Status == "pending_sync" {
 			decision.Blockers = append(decision.Blockers, name(binding.ExternalSecret)+" has not synced the new version.")
@@ -341,6 +361,8 @@ func retire(in Input, rotation model.Rotation, notes []string) model.RetireDecis
 		}
 	}
 	switch {
+	case in.OldVersionLastAccessed == nil && rotaseer(in):
+		decision.Notes = append(decision.Notes, "Old version access is not checked. The server never calls the provider.")
 	case in.OldVersionLastAccessed == nil:
 		decision.Blockers = append(decision.Blockers, "Old version access is unknown. Connect AWS metadata to check LastAccessedDate.")
 	case !lastAdoption.IsZero() && day(*in.OldVersionLastAccessed).After(day(lastAdoption)):
@@ -374,6 +396,16 @@ func state(rotation model.Rotation, pendingSync int) string {
 }
 
 func summary(credential model.Credential, rotation model.Rotation, updated int) string {
+	if credential.Origin == model.OriginRotaseer {
+		return syncedSummary(credential, rotation, updated)
+	}
+	adopted, grades := gradeList(rotation)
+	text := fmt.Sprintf("Rotation of %s started at %s. %d of %d ExternalSecrets updated. %d of %d workloads adopted%s.",
+		credential.DisplayName, stamp(rotation.T0), updated, len(rotation.Bindings), adopted, len(rotation.Consumers), grades)
+	return text + retireSentence(credential, rotation)
+}
+
+func gradeList(rotation model.Rotation) (int, string) {
 	adopted, grades := 0, []string{}
 	for _, consumer := range rotation.Consumers {
 		if consumer.Status == "adopted" {
@@ -381,21 +413,53 @@ func summary(credential model.Credential, rotation model.Rotation, updated int) 
 		}
 		grades = append(grades, consumer.Grade)
 	}
-	text := fmt.Sprintf("Rotation of %s started at %s. %d of %d ExternalSecrets updated. %d of %d workloads adopted",
-		credential.DisplayName, stamp(rotation.T0), updated, len(rotation.Bindings), adopted, len(rotation.Consumers))
 	sort.Strings(grades)
-	if len(grades) > 0 {
-		text += " (" + strings.Join(grades, ", ") + ")"
+	if len(grades) == 0 {
+		return adopted, ""
 	}
-	text += "."
+	return adopted, " (" + strings.Join(grades, ", ") + ")"
+}
+
+func syncedSummary(credential model.Credential, rotation model.Rotation, updated int) string {
+	adopted, grades := gradeList(rotation)
+	version := ""
+	if rotation.NewVersion != "" {
+		version = " to version " + rotation.NewVersion
+	}
+	text := fmt.Sprintf("Rotation of %s%s started at %s. %d of %d SyncedSecrets synced it. %d of %d workloads adopted%s.",
+		credential.DisplayName, version, stamp(rotation.T0), updated, len(rotation.Bindings), adopted, len(rotation.Consumers), grades)
+	return text + retireSentence(credential, rotation)
+}
+
+func retireSentence(credential model.Credential, rotation model.Rotation) string {
 	old := "the old version"
-	if credential.Key.Provider == "aws-secretsmanager" {
+	switch {
+	case credential.Origin == model.OriginRotaseer && rotation.OldVersion != "":
+		old = "version " + rotation.OldVersion
+	case credential.Key.Provider == "aws-secretsmanager", credential.Key.Provider == "aws":
 		old = "the old version (AWSPREVIOUS)"
 	}
 	if rotation.Retire.Recommended {
-		return text + " Retiring " + old + " is recommended."
+		return " Retiring " + old + " is recommended."
 	}
-	return text + " Retiring " + old + " is not recommended yet."
+	return " Retiring " + old + " is not recommended yet."
+}
+
+func rotaseer(in Input) bool { return in.Credential.Origin == model.OriginRotaseer }
+
+func pendingSyncEvidence(in Input, ref model.ObjectRef) string {
+	if !rotaseer(in) {
+		return "No Updated event for " + name(ref) + " since " + stamp(in.T0) + "."
+	}
+	held := in.Versions[ref]
+	switch {
+	case held != "" && in.NewVersion != "":
+		return name(ref) + " still holds version " + held + ", not " + in.NewVersion + "."
+	case held != "":
+		return name(ref) + " still holds version " + held + "."
+	default:
+		return name(ref) + " has not synced the new value since " + stamp(in.T0) + "."
+	}
 }
 
 func rotationID(in Input) string {

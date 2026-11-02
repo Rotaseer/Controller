@@ -16,9 +16,17 @@ type Inventory struct {
 	Workloads              []model.Workload
 	ClusterExternalSecrets []model.ClusterExternalSecret
 	PushSecrets            []model.PushSecret
+	Sources                []model.Source
+	SyncedSecrets          []model.SyncedSecret
+	// History gives the version a SyncedSecret held before its current one, when known.
+	History VersionHistory
 }
 
-// Credentials groups ExternalSecret entries by the remote value they read and plans a rotation for each.
+// VersionHistory returns the provider version a SyncedSecret held for a key
+// before the current version, or an empty string.
+type VersionHistory func(syncedSecret model.ObjectRef, key, current string) string
+
+// Credentials groups SyncedSecret and ExternalSecret entries by the remote value they read and plans a rotation for each.
 func Credentials(inventory Inventory) []model.Credential {
 	stores := make(map[string]model.Store, len(inventory.Stores))
 	for _, store := range inventory.Stores {
@@ -49,6 +57,7 @@ func Credentials(inventory Inventory) []model.Credential {
 
 	byCanonical := make(map[string]*model.Credential)
 	bindingIndex := make(map[string]int)
+	addSyncedSecrets(inventory, byCanonical, workloadsBySecret)
 	for _, externalSecret := range inventory.ExternalSecrets {
 		for _, ref := range externalSecret.RemoteRefs {
 			storeRef := externalSecret.StoreReference
@@ -80,6 +89,7 @@ func Credentials(inventory Inventory) []model.Credential {
 					Bindings:    []model.Binding{},
 					Producers:   []model.ProducerRef{},
 					Resolution:  resolution,
+					Origin:      model.OriginESO,
 				}
 				byCanonical[canonical] = credential
 			}
@@ -101,7 +111,9 @@ func Credentials(inventory Inventory) []model.Credential {
 
 	credentials := make([]model.Credential, 0, len(byCanonical))
 	for _, credential := range byCanonical {
-		credential.Producers = producersFor(credential.Key, inventory.PushSecrets)
+		if credential.Origin == model.OriginESO {
+			credential.Producers = producersFor(credential.Key, inventory.PushSecrets)
+		}
 		sort.Strings(credential.Properties)
 		sort.Slice(credential.Bindings, func(i, j int) bool {
 			return objectLess(credential.Bindings[i].ExternalSecret, credential.Bindings[j].ExternalSecret)
@@ -151,17 +163,24 @@ func newBinding(externalSecret model.ExternalSecret, ref model.RemoteRef, store 
 			binding.Parent = &model.ObjectRef{Kind: "ClusterExternalSecret", Name: name}
 		}
 	}
+	binding.Consumers = consumersOf(externalSecret.Namespace, externalSecret.TargetSecret, workloadsBySecret)
+	return binding
+}
+
+// consumersOf lists the workloads that read one Secret, one entry per workload, mode and container.
+func consumersOf(namespace, secretName string, workloadsBySecret map[string][]model.Workload) []model.Consumer {
+	consumers := []model.Consumer{}
 	seen := make(map[string]struct{})
-	for _, workload := range workloadsBySecret[targetKey(externalSecret.Namespace, externalSecret.TargetSecret)] {
+	for _, workload := range workloadsBySecret[targetKey(namespace, secretName)] {
 		for _, reference := range workload.SecretReferences {
-			if reference.SecretName != externalSecret.TargetSecret {
+			if reference.SecretName != secretName {
 				continue
 			}
 			consumer := model.Consumer{
 				Workload:            model.ObjectRef{Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name},
 				Mode:                consumerMode(reference),
 				Container:           reference.ContainerName,
-				ReloadHint:          reloadHint(workload, externalSecret.TargetSecret),
+				ReloadHint:          reloadHint(workload, secretName),
 				VerifyURL:           workload.VerifyURL,
 				OldestReadyPodStart: workload.OldestReadyPodStart,
 				RolloutComplete:     workload.RolloutComplete,
@@ -172,11 +191,11 @@ func newBinding(externalSecret model.ExternalSecret, ref model.RemoteRef, store 
 				continue
 			}
 			seen[identity] = struct{}{}
-			binding.Consumers = append(binding.Consumers, consumer)
+			consumers = append(consumers, consumer)
 		}
 	}
-	sort.Slice(binding.Consumers, func(i, j int) bool {
-		left, right := binding.Consumers[i], binding.Consumers[j]
+	sort.Slice(consumers, func(i, j int) bool {
+		left, right := consumers[i], consumers[j]
 		if left.Workload != right.Workload {
 			return objectLess(left.Workload, right.Workload)
 		}
@@ -185,7 +204,7 @@ func newBinding(externalSecret model.ExternalSecret, ref model.RemoteRef, store 
 		}
 		return left.Container < right.Container
 	})
-	return binding
+	return consumers
 }
 
 func consumerMode(reference model.SecretReference) string {

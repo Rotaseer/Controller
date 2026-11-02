@@ -48,6 +48,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/credentials/{id}", s.credential)
 	mux.HandleFunc("GET /api/v1/credentials/{id}/plan", s.credentialPlan)
 	mux.HandleFunc("GET /api/v1/credentials/{id}/rotation", s.credentialRotation)
+	mux.HandleFunc("GET /api/v1/sources", s.sources)
+	mux.HandleFunc("GET /api/v1/secrets", s.secrets)
 	mux.HandleFunc("GET /api/v1/settings", s.settings)
 	mux.HandleFunc("/api/v1/", s.fallback)
 	mux.HandleFunc("/api", s.fallback)
@@ -107,6 +109,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, map[string]interface{}{
 		"status":     snapshot.Collection.State,
 		"collection": snapshot.Collection,
+		"rotaseer":   snapshot.Rotaseer,
 		"eso":        snapshot.ESO,
 	})
 }
@@ -285,14 +288,32 @@ func Settings(snapshot model.Snapshot) map[string]interface{} {
 			"Consumers are graded from pod start times, rollout status and Reloader annotations. " +
 			"App checks (rotaseer.io/verify) are not called, so live grades stop at B. Grade A needs an app check, so it appears only in the demo."
 	}
+	syncEvents := snapshot.SyncEvents.State
+	syncEventsMessage := map[string]string{
+		"watching":    "Watching Rotaseer Synced events in the listed namespaces. They name the version a SyncedSecret held before, and the workloads the controller restarted.",
+		"polling":     "The event watch is not working, so Rotaseer lists Synced events on each collection pass. Events that expire between passes are missed.",
+		"unavailable": "Rotaseer cannot list events. Versions still come from SyncedSecret status, but the version before the current one is known only after a change seen by this server.",
+	}[syncEvents]
+	if syncEventsMessage == "" {
+		syncEventsMessage = "The Synced event watcher has not started. Versions still come from SyncedSecret status."
+	}
+	rotaseerReady := snapshot.Rotaseer.State == "supported"
+	if rotaseerReady {
+		verifying = true
+		verificationMessage = "Rotaseer credentials are verified from the exact provider versions in SyncedSecret status and from Synced events. " +
+			"Consumers are graded from pod start times, rollout status, the rotaseer.io/restarted-at annotation and Reloader annotations. " +
+			"App checks (rotaseer.io/verify) are not called, so live grades stop at B. " +
+			"Credentials imported from ESO are verified from ESO Updated events, without provider versions."
+	}
 	return map[string]interface{}{
 		"connectionStatus":       snapshot.Collection.State,
+		"rotaseer":               snapshot.Rotaseer,
 		"eso":                    snapshot.ESO,
 		"namespaceCount":         snapshot.Collection.NamespaceCount,
 		"namespaces":             snapshot.Collection.Namespaces,
-		"supportedResourceTypes": []string{"ExternalSecret", "SecretStore", "ClusterSecretStore", "ClusterExternalSecret", "PushSecret", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod", "Event"},
+		"supportedResourceTypes": []string{"SecretSource", "ClusterSecretSource", "SyncedSecret", "ExternalSecret", "SecretStore", "ClusterSecretStore", "ClusterExternalSecret", "PushSecret", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod", "Event"},
 		"permissions":            map[string]interface{}{"mode": "read-only", "secretObjectsRequested": false, "mutationsEnabled": false},
-		"capabilities":           map[string]interface{}{"credentialInventory": true, "rotationPlans": true, "liveVerification": verifying},
+		"capabilities":           map[string]interface{}{"credentialInventory": true, "rotationPlans": true, "liveVerification": verifying, "sources": rotaseerReady, "syncedSecrets": rotaseerReady, "esoImport": snapshot.ESO.ExternalSecrets},
 		"aws": map[string]interface{}{
 			"connected": false,
 			"message":   "Plans use cluster data only. Version history and last access are not shown.",
@@ -301,6 +322,11 @@ func Settings(snapshot model.Snapshot) map[string]interface{} {
 			"enabled": events == "watching",
 			"state":   events,
 			"message": eventsMessage,
+		},
+		"syncEventsWatch": map[string]interface{}{
+			"enabled": syncEvents == "watching",
+			"state":   syncEvents,
+			"message": syncEventsMessage,
 		},
 		"verification": map[string]interface{}{
 			"enabled": verifying,
@@ -316,6 +342,7 @@ func Settings(snapshot model.Snapshot) map[string]interface{} {
 type CredentialSummary struct {
 	ID             string              `json:"id"`
 	DisplayName    string              `json:"displayName"`
+	Origin         string              `json:"origin"` // rotaseer | eso
 	Key            model.CredentialKey `json:"key"`
 	Resolution     string              `json:"resolution"`
 	Verdict        string              `json:"verdict"`
@@ -330,7 +357,7 @@ type CredentialSummary struct {
 
 func Summarize(credential model.Credential, rotations map[string]model.Rotation) CredentialSummary {
 	summary := CredentialSummary{
-		ID: credential.ID, DisplayName: credential.DisplayName, Key: credential.Key, Resolution: credential.Resolution,
+		ID: credential.ID, DisplayName: credential.DisplayName, Origin: credential.Origin, Key: credential.Key, Resolution: credential.Resolution,
 		Verdict: credential.Plan.Verdict, MaxStaleWindow: credential.Plan.MaxStaleWindow, Namespaces: []string{},
 		BindingCount: len(credential.Bindings), ProducerCount: len(credential.Producers),
 		RotationState: rotations[credential.ID].State,
@@ -397,7 +424,7 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func credentialSearchText(credential model.Credential) string {
-	parts := []string{credential.DisplayName, credential.Key.Provider, credential.Key.Region, credential.Key.StoreRef}
+	parts := []string{credential.DisplayName, credential.Origin, credential.Key.Provider, credential.Key.Region, credential.Key.Location, credential.Key.StoreRef}
 	for _, binding := range credential.Bindings {
 		parts = append(parts, binding.ExternalSecret.Namespace, binding.ExternalSecret.Name, binding.TargetSecret)
 		for _, consumer := range binding.Consumers {

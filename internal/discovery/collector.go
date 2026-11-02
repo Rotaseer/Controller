@@ -36,6 +36,7 @@ type Collector struct {
 	namespaces []string
 	now        func() time.Time
 	events     *EventTracker
+	synced     *SyncTracker
 	soak       time.Duration
 }
 
@@ -48,6 +49,12 @@ func NewCollector(clients Clients, namespaces []string) *Collector {
 // WithEvents turns on live verification from the ESO Updated events the tracker sees.
 func (c *Collector) WithEvents(events *EventTracker) *Collector {
 	c.events = events
+	return c
+}
+
+// WithSyncEvents turns on version history from the Rotaseer Synced events the tracker sees.
+func (c *Collector) WithSyncEvents(synced *SyncTracker) *Collector {
+	c.synced = synced
 	return c
 }
 
@@ -69,17 +76,25 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		Findings:        []model.Finding{},
 		RecentChanges:   []model.RecentChange{},
 		Events:          model.EventsStatus{State: "off"},
+		SyncEvents:      model.EventsStatus{State: "off"},
 		Rotations:       map[string]model.Rotation{},
+		Sources:         []model.Source{},
+		SyncedSecrets:   []model.SyncedSecret{},
+	}
+	snapshot.Rotaseer = c.rotaseerCapability()
+	if snapshot.Rotaseer.State != "supported" {
+		snapshot.Collection.State = "degraded"
 	}
 
 	apiResources, apiErr := c.clients.Discovery.ServerResourcesForGroupVersion(esoGroupVersion)
 	if apiErr != nil {
+		// ESO is only the import view, so a cluster without it is healthy.
 		if apierrors.IsNotFound(apiErr) {
 			snapshot.ESO = model.ESOCapability{State: "unsupported", GroupVersion: esoGroupVersion}
 		} else {
 			snapshot.ESO = model.ESOCapability{State: "unavailable", GroupVersion: esoGroupVersion}
+			snapshot.Collection.State = "degraded"
 		}
-		snapshot.Collection.State = "degraded"
 	} else {
 		snapshot.ESO = model.ESOCapability{
 			State:                  "supported",
@@ -131,6 +146,10 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 			}
 		}
 
+		if err := c.collectRotaseer(ctx, namespace, &snapshot); err != nil {
+			return model.Snapshot{}, err
+		}
+
 		workloads, err := c.collectWorkloads(ctx, namespace)
 		if err != nil {
 			return model.Snapshot{}, err
@@ -145,6 +164,16 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		}
 		for i := range items.Items {
 			snapshot.Stores = append(snapshot.Stores, storeFrom("ClusterSecretStore", "", items.Items[i].Object))
+		}
+	}
+
+	if snapshot.Rotaseer.ClusterSecretSources {
+		items, err := c.clients.Dynamic.Resource(clusterSecretSourcesGVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return model.Snapshot{}, collectionError("clustersecretsources", "", err)
+		}
+		for i := range items.Items {
+			snapshot.Sources = append(snapshot.Sources, sourceFrom("ClusterSecretSource", "", items.Items[i].Object))
 		}
 	}
 
@@ -183,6 +212,31 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		return snapshot.Workloads[i].Namespace < snapshot.Workloads[j].Namespace
 	})
 
+	sort.Slice(snapshot.Sources, func(i, j int) bool {
+		left, right := snapshot.Sources[i], snapshot.Sources[j]
+		if left.Namespace != right.Namespace {
+			return left.Namespace < right.Namespace
+		}
+		if left.Kind != right.Kind {
+			return left.Kind < right.Kind
+		}
+		return left.Name < right.Name
+	})
+	sort.Slice(snapshot.SyncedSecrets, func(i, j int) bool {
+		if snapshot.SyncedSecrets[i].Namespace == snapshot.SyncedSecrets[j].Namespace {
+			return snapshot.SyncedSecrets[i].Name < snapshot.SyncedSecrets[j].Name
+		}
+		return snapshot.SyncedSecrets[i].Namespace < snapshot.SyncedSecrets[j].Namespace
+	})
+
+	var history analyzer.VersionHistory
+	if c.synced != nil && snapshot.Rotaseer.SyncedSecrets {
+		c.synced.Poll(ctx)
+		c.synced.Observe(snapshot.SyncedSecrets)
+		snapshot.SyncEvents = c.synced.Status()
+		history = c.synced.PreviousVersion
+	}
+
 	snapshot.Dependencies = dependency.Build(snapshot.ExternalSecrets, snapshot.Workloads)
 	snapshot.Findings = analyzer.Analyze(snapshot.ExternalSecrets, snapshot.Stores, snapshot.Workloads, snapshot.Dependencies, snapshot.CollectedAt)
 	snapshot.Credentials = analyzer.Credentials(analyzer.Inventory{
@@ -191,30 +245,117 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		Workloads:              snapshot.Workloads,
 		ClusterExternalSecrets: snapshot.ClusterExternalSecrets,
 		PushSecrets:            snapshot.PushSecrets,
+		Sources:                snapshot.Sources,
+		SyncedSecrets:          snapshot.SyncedSecrets,
+		History:                history,
 	})
 	if c.events != nil && snapshot.ESO.ExternalSecrets {
 		c.events.Poll(ctx)
 		snapshot.Events = c.events.Status()
 		c.verifyLive(&snapshot, c.events.Updated())
 	}
+	c.verifySynced(&snapshot)
 	return snapshot, nil
+}
+
+func (c *Collector) rotaseerCapability() model.RotaseerCapability {
+	resources, err := c.clients.Discovery.ServerResourcesForGroupVersion(rotaseerGroupVersion)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return model.RotaseerCapability{State: "unsupported", GroupVersion: rotaseerGroupVersion}
+		}
+		return model.RotaseerCapability{State: "unavailable", GroupVersion: rotaseerGroupVersion}
+	}
+	capability := model.RotaseerCapability{
+		State:                "supported",
+		GroupVersion:         rotaseerGroupVersion,
+		SecretSources:        hasAPIResource(resources.APIResources, "secretsources"),
+		ClusterSecretSources: hasAPIResource(resources.APIResources, "clustersecretsources"),
+		SyncedSecrets:        hasAPIResource(resources.APIResources, "syncedsecrets"),
+	}
+	if !capability.SecretSources || !capability.ClusterSecretSources || !capability.SyncedSecrets {
+		capability.State = "partial"
+	}
+	return capability
+}
+
+func (c *Collector) collectRotaseer(ctx context.Context, namespace string, snapshot *model.Snapshot) error {
+	if snapshot.Rotaseer.SecretSources {
+		items, err := c.clients.Dynamic.Resource(secretSourcesGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return collectionError("secretsources", namespace, err)
+		}
+		for i := range items.Items {
+			snapshot.Sources = append(snapshot.Sources, sourceFrom("SecretSource", namespace, items.Items[i].Object))
+		}
+	}
+	if snapshot.Rotaseer.SyncedSecrets {
+		items, err := c.clients.Dynamic.Resource(syncedSecretsGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return collectionError("syncedsecrets", namespace, err)
+		}
+		for i := range items.Items {
+			snapshot.SyncedSecrets = append(snapshot.SyncedSecrets, syncedSecretFrom(items.Items[i].Object))
+		}
+	}
+	return nil
+}
+
+// verifySynced grades the latest rotation of each Rotaseer credential from
+// the exact versions in SyncedSecret status.
+func (c *Collector) verifySynced(snapshot *model.Snapshot) {
+	restarts := map[model.ObjectRef]time.Time{}
+	if c.synced != nil {
+		restarts = c.synced.Restarts()
+	}
+	observations := c.observations(snapshot, restarts)
+	for i := range snapshot.Credentials {
+		credential := &snapshot.Credentials[i]
+		if credential.Origin != model.OriginRotaseer {
+			continue
+		}
+		if c.synced != nil {
+			for j := range credential.Bindings {
+				if at, ok := c.synced.LastChange(credential.Bindings[j].ExternalSecret); ok {
+					credential.Bindings[j].LastUpdatedEvent = &at
+				}
+			}
+		}
+		if rotation := verify.Synced(*credential, observations, c.soak, snapshot.CollectedAt); rotation != nil {
+			snapshot.Rotations[credential.ID] = *rotation
+		}
+	}
+}
+
+func (c *Collector) observations(snapshot *model.Snapshot, restarts map[model.ObjectRef]time.Time) map[model.ObjectRef]verify.Observation {
+	observations := make(map[model.ObjectRef]verify.Observation, len(snapshot.Workloads))
+	for _, workload := range snapshot.Workloads {
+		ref := model.ObjectRef{Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name}
+		restartedAt := workload.RestartedAt
+		if at, ok := restarts[ref]; ok && (restartedAt == nil || at.After(*restartedAt)) {
+			restartedAt = &at
+		}
+		observations[ref] = verify.Observation{
+			OldestReadyPodStart: workload.OldestReadyPodStart,
+			NewestPodStart:      workload.LastObservedPodStart,
+			RolloutComplete:     workload.RolloutComplete,
+			LastReloadedAt:      workload.LastReloadedAt,
+			RestartedAt:         restartedAt,
+			ObservedAt:          snapshot.CollectedAt,
+		}
+	}
+	return observations
 }
 
 // verifyLive adds the last Updated time to each binding and grades the latest rotation of each credential.
 // The provider version is unknown without AWS, and app checks are not called, so grades stop at B.
 func (c *Collector) verifyLive(snapshot *model.Snapshot, updated map[model.ObjectRef]time.Time) {
-	observations := make(map[model.ObjectRef]verify.Observation, len(snapshot.Workloads))
-	for _, workload := range snapshot.Workloads {
-		observations[model.ObjectRef{Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name}] = verify.Observation{
-			OldestReadyPodStart: workload.OldestReadyPodStart,
-			NewestPodStart:      workload.LastObservedPodStart,
-			RolloutComplete:     workload.RolloutComplete,
-			LastReloadedAt:      workload.LastReloadedAt,
-			ObservedAt:          snapshot.CollectedAt,
-		}
-	}
+	observations := c.observations(snapshot, nil)
 	for i := range snapshot.Credentials {
 		credential := &snapshot.Credentials[i]
+		if credential.Origin != model.OriginESO {
+			continue
+		}
 		for j := range credential.Bindings {
 			if at, ok := updated[credential.Bindings[j].ExternalSecret]; ok {
 				at := at

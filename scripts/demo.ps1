@@ -7,10 +7,10 @@ param(
 $ErrorActionPreference = "Stop"
 $ClusterName = "rotation-readiness"
 $Root = Split-Path -Parent $PSScriptRoot
-$Chart = Join-Path $Root "deploy/helm/credential-rotation-readiness"
+$Chart = Join-Path $Root "deploy/helm/rotaseer"
 $Sample = Join-Path $Root "deploy/demo/sample.yaml"
 $KindConfig = Join-Path $Root "deploy/demo/kind.yaml"
-$Image = "rotaseer:0.1.0"
+$Image = "rotaseer:0.2.0"
 
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
@@ -51,7 +51,7 @@ if ($Action -eq "stop") {
         exit 0
     }
     Invoke-Checked "kubectl" @("config", "use-context", "kind-$ClusterName")
-    Invoke-Checked "helm" @("uninstall", "crr", "--namespace", "crr-system", "--ignore-not-found")
+    Invoke-Checked "helm" @("uninstall", "rotaseer", "--namespace", "rotaseer", "--ignore-not-found")
     & kubectl --context "kind-$ClusterName" delete namespace demo --ignore-not-found --wait=true
     if ($LASTEXITCODE -ne 0) { throw "Could not remove the demo namespace." }
     Invoke-Checked "helm" @("uninstall", "external-secrets", "--namespace", "external-secrets", "--ignore-not-found")
@@ -84,10 +84,10 @@ Invoke-Checked "kubectl" @("--context", "kind-$ClusterName", "wait", "--for=cond
 Invoke-Checked "kubectl" @("--context", "kind-$ClusterName", "rollout", "status", "deployment/demo-api", "--namespace", "demo", "--timeout=120s")
 Invoke-Checked "docker" @("build", "--tag", $Image, $Root)
 Invoke-Checked "kind" @("load", "docker-image", $Image, "--name", $ClusterName)
-Invoke-Checked "helm" @("upgrade", "--install", "crr", $Chart, "--namespace", "crr-system", "--create-namespace", "--set", "image.repository=rotaseer", "--set", "image.tag=0.1.0", "--set", "refreshInterval=10s", "--set", "namespaces={demo,demo-other}", "--wait", "--timeout", "5m")
-Invoke-Checked "kubectl" @("--context", "kind-$ClusterName", "rollout", "status", "deployment/crr-credential-rotation-readiness", "--namespace", "crr-system", "--timeout=180s")
+Invoke-Checked "helm" @("upgrade", "--install", "rotaseer", $Chart, "--namespace", "rotaseer", "--create-namespace", "--set", "image.repository=rotaseer", "--set", "image.tag=0.2.0", "--set", "server.refreshInterval=10s", "--set", "namespaces={demo,demo-other}", "--wait", "--timeout", "5m")
+Invoke-Checked "kubectl" @("--context", "kind-$ClusterName", "rollout", "status", "deployment/rotaseer-server", "--namespace", "rotaseer", "--timeout=180s")
 
 Write-Host ""
 Write-Host "Dashboard: http://127.0.0.1:8080"
 Write-Host "Press Ctrl+C to stop port-forwarding; the cluster remains available."
-& kubectl --context "kind-$ClusterName" port-forward --namespace crr-system service/crr-credential-rotation-readiness 8080:80
+& kubectl --context "kind-$ClusterName" port-forward --namespace rotaseer service/rotaseer-server 8080:80

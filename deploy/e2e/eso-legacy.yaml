@@ -1,0 +1,79 @@
+# External Secrets Operator objects from before the move to rotaseer. The test
+# shows them in the import view, then runs "rotaseer convert eso" on this file
+# and applies the result.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legacy
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-auth
+  namespace: legacy
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: vault
+  namespace: legacy
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc:8200
+      path: secret
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: orders-reader
+          serviceAccountRef:
+            name: vault-auth
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: partner-db
+  namespace: legacy
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: vault
+  target:
+    name: partner-db
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: orders-db
+        property: password
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: fake
+  namespace: legacy
+spec:
+  provider:
+    fake:
+      data:
+        - key: partner/webhook
+          value: '{"url":"https://partner.example.com/hook","signing":"e2e-legacy-signing-key"}'
+          version: v1
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: partner-webhook
+  namespace: legacy
+spec:
+  refreshInterval: 15m
+  secretStoreRef:
+    kind: SecretStore
+    name: fake
+  target:
+    name: partner-webhook
+  dataFrom:
+    - extract:
+        key: partner/webhook

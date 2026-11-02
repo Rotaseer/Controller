@@ -43,6 +43,7 @@ type planner struct {
 	seen       map[string]struct{}
 	stale      time.Duration
 	unbounded  string
+	autoCount  int
 }
 
 // Plan answers "can I rotate this credential now?" with a verdict and ordered human steps.
@@ -57,7 +58,10 @@ func Plan(credential model.Credential) model.RotationPlan {
 	}
 	if len(credential.Bindings) == 0 {
 		// R16: nothing in the cluster reads this credential.
-		p.reasons = append(p.reasons, "No ExternalSecret or workload reads this credential in the scanned namespaces.")
+		p.reasons = append(p.reasons, "No SyncedSecret, ExternalSecret or workload reads this credential in the scanned namespaces.")
+	}
+	if credential.Origin == model.OriginESO {
+		p.notes = append(p.notes, migrateNote(credential))
 	}
 	if namespaces := bindingNamespaces(credential.Bindings); len(namespaces) > 1 {
 		// R15: steps are grouped per namespace below.
@@ -106,6 +110,20 @@ func (p *planner) once(key string) bool {
 
 func (p *planner) credentialRules() {
 	c := p.credential
+	if c.Origin == model.OriginRotaseer && c.Resolution == "missing_store" {
+		// R5
+		p.raise(VerdictUnknown, "The referenced source was not found, so the provider and location are unknown.")
+		if len(c.Bindings) > 0 {
+			ss := c.Bindings[0].ExternalSecret
+			p.fixes = append(p.fixes, model.PlanStep{
+				Kind:    "fix",
+				Target:  storeObject(c.Key.StoreRef),
+				Command: storeCommand(c.Key.StoreRef),
+				Reason:  "Create the source or fix sourceRef in " + ss.Namespace + "/" + ss.Name + ".",
+			})
+		}
+		return
+	}
 	switch c.Resolution {
 	case "unresolved_find":
 		// R5
@@ -136,6 +154,10 @@ func (p *planner) credentialRules() {
 }
 
 func (p *planner) bindingRules(binding model.Binding) {
+	if binding.ExternalSecret.Kind == "SyncedSecret" {
+		p.syncedRules(binding)
+		return
+	}
 	es := binding.ExternalSecret
 	describe := fmt.Sprintf("kubectl describe externalsecret %s -n %s", es.Name, es.Namespace)
 	if binding.SyncState == "failed" {
@@ -194,6 +216,8 @@ type workloadView struct {
 	hint      string
 	verifyURL string
 	running   bool
+	// auto is true when every binding the workload reads has rollout Auto.
+	auto bool
 }
 
 func uniqueWorkloads(bindings []model.Binding) []workloadView {
@@ -203,11 +227,12 @@ func uniqueWorkloads(bindings []model.Binding) []workloadView {
 		for _, consumer := range binding.Consumers {
 			view, ok := byRef[consumer.Workload]
 			if !ok {
-				view = &workloadView{ref: consumer.Workload, modes: map[string]bool{}, hint: consumer.ReloadHint, verifyURL: consumer.VerifyURL, running: consumer.Running}
+				view = &workloadView{ref: consumer.Workload, modes: map[string]bool{}, hint: consumer.ReloadHint, verifyURL: consumer.VerifyURL, running: consumer.Running, auto: true}
 				byRef[consumer.Workload] = view
 				order = append(order, consumer.Workload)
 			}
 			view.modes[consumer.Mode] = true
+			view.auto = view.auto && binding.Rollout == "Auto"
 		}
 	}
 	sort.Slice(order, func(i, j int) bool { return objectLess(order[i], order[j]) })
@@ -252,7 +277,13 @@ func (p *planner) consumerRules(w workloadView) {
 		return
 	}
 
-	if needsRestart {
+	controlled := w.ref.Kind == "Deployment" || w.ref.Kind == "StatefulSet" || w.ref.Kind == "DaemonSet"
+	if w.auto && controlled && (needsRestart || w.modes["volume"]) {
+		// The controller restarts this workload after the sync, so there is no manual step.
+		p.autoCount++
+		p.notes = append(p.notes, "Rotaseer restarts "+strings.ToLower(w.ref.Kind)+" "+name+" after the sync, because its SyncedSecret uses rollout Auto. "+
+			"If the controller runs with rollout turned off it emits a RolloutDisabled event. Restart it by hand then.")
+	} else if needsRestart {
 		// R8, R9, R11
 		reason := restartReason(w)
 		p.raise(VerdictNeedsSteps, reason)
@@ -283,9 +314,9 @@ func (p *planner) consumerRules(w workloadView) {
 	case w.verifyURL != "":
 		verify.Command = "curl -fsS " + w.verifyURL
 		verify.Reason = "The app check proves it authenticates with the current credential."
-	case !needsRestart && w.modes["volume"]:
+	case !needsRestart && w.modes["volume"] && !(w.auto && controlled):
 		verify.Reason = "Pods do not restart, so rollout status proves nothing here. The app reload is unproven until you add a rotaseer.io/verify URL."
-	case w.ref.Kind == "Deployment" || w.ref.Kind == "StatefulSet" || w.ref.Kind == "DaemonSet":
+	case controlled:
 		verify.Command = fmt.Sprintf("kubectl rollout status %s/%s -n %s --timeout=5m", strings.ToLower(w.ref.Kind), w.ref.Name, w.ref.Namespace)
 		verify.Reason = "This proves new pods are running. It does not prove the app authenticated."
 	default:
@@ -384,15 +415,18 @@ func forceSync(es model.ObjectRef, reason string) model.PlanStep {
 }
 
 func (p *planner) rotateStep() model.PlanStep {
+	if p.credential.Origin == model.OriginRotaseer {
+		return p.rotaseerRotateStep()
+	}
 	key := p.credential.Key
 	step := model.PlanStep{
 		Kind:   "rotate_remote",
 		Target: model.ObjectRef{Kind: "Credential", Name: key.Key},
-		Reason: "Write the new value in the provider. Rotaseer never reads or writes values.",
+		Reason: "Write the new value in the provider. ESO reads it on its next sync. The Rotaseer server never reads or writes values.",
 	}
 	switch {
 	case p.credential.Resolution == "unresolved_find":
-		step.Reason = "Find out which keys the selector matches, then rotate each one. Rotaseer never reads or writes values."
+		step.Reason = "Find out which keys the selector matches, then rotate each one. The Rotaseer server never reads or writes values."
 	case key.Provider == "aws-secretsmanager":
 		step.Command = fmt.Sprintf("aws secretsmanager put-secret-value --secret-id %s \\\n  --secret-string file://new-secret.json \\\n  --region %s", key.Key, key.Region)
 	case key.Provider == "aws-parameterstore":
@@ -400,12 +434,15 @@ func (p *planner) rotateStep() model.PlanStep {
 	case key.Provider == "vault":
 		step.Command = fmt.Sprintf("vault kv put %s @new-secret.json", key.Key)
 	default:
-		step.Reason = "Write the new value with the " + key.Provider + " provider tools. Rotaseer never reads or writes values."
+		step.Reason = "Write the new value with the " + key.Provider + " provider tools. The Rotaseer server never reads or writes values."
 	}
 	return step
 }
 
 func (p *planner) retireStep() model.PlanStep {
+	if p.credential.Origin == model.OriginRotaseer {
+		return p.rotaseerRetireStep()
+	}
 	key := p.credential.Key
 	step := model.PlanStep{
 		Kind:   "retire",
@@ -426,7 +463,7 @@ func (p *planner) staleWindow() string {
 		return "None. Nothing in the cluster reads this credential."
 	}
 	window := "Up to " + shortDuration(p.stale) + " without force-sync"
-	if len(p.restarts) > 0 {
+	if len(p.restarts) > 0 || p.autoCount > 0 {
 		window += ", plus restart time"
 	}
 	if len(p.waits) > 0 {
