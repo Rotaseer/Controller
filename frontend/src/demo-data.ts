@@ -1,7 +1,8 @@
 import type { DashboardData } from "./types";
 
 // Synthetic showcase records only. Do not put credentials or customer data here.
-const observedAt = "2026-10-30T10:15:00Z";
+// Relative to page load so the demo never looks stale.
+const observedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
 
 export const demoDashboard: DashboardData = {
   overview: {
