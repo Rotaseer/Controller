@@ -35,5 +35,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     environment: "jsdom",
     restoreMocks: true,
+    // Tests pick their own mode, so the build environment must not leak in.
+    env: { VITE_DEMO_MODE: "false" },
   },
 }));
