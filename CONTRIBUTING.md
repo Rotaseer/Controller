@@ -1,26 +1,28 @@
 # Contributing
 
-This repository is an early read-only proof of concept. Keep changes small enough to review and preserve the documented security boundaries.
+Keep changes small and keep the security boundary in [docs/threat-model.md](docs/threat-model.md). Product scope is set by [docs/decision.md](docs/decision.md). Build what its MVP column says, nothing from Later or Never.
 
 ## Local checks
 
     go test ./...
     go vet ./...
+    gofmt -l .
     cd frontend && npm ci && npm test && npm run build
     helm lint deploy/helm/credential-rotation-readiness
 
-Run the real Kind + External Secrets Operator smoke test with Docker, Kind, kubectl, Helm, Go, curl, and jq installed:
+`make test` runs the backend, frontend and chart checks. If you change the plan rules or the verifier, rebuild the demo data:
+
+    go run ./cmd/demo-fixture -out frontend/src/demo/fixture.json
+
+The Kind + ESO smoke test needs Docker, kind v0.33 or newer, kubectl, Helm, curl and jq:
 
     bash scripts/kind-integration.sh
 
-On Windows, start the interactive local demo with:
+## Rules
 
-    ./scripts/demo.ps1
-
-## Security and product rules
-
-- Do not read or request RBAC access to Kubernetes Secret objects.
-- Do not log raw Kubernetes API errors, condition messages, provider configuration, environment literals, or other unprojected object fields.
-- Keep every configured namespace explicit and document any cluster-scoped permission.
-- Do not claim application reload or authentication has been verified without a corresponding test integration.
-- Do not add outbound telemetry, mutation, rotation, restart, or revocation behavior.
+- Do not read Kubernetes Secrets or ask for RBAC on them.
+- Use the `list` verb only. CI fails on anything else.
+- Do not log raw API errors, condition messages, provider config, env literals or any field that is not projected.
+- Keep every namespace explicit and document any cluster-scoped permission.
+- Do not claim a consumer adopted a credential without the evidence for its grade.
+- Plans print commands. Do not add code that runs them, and do not add telemetry.
