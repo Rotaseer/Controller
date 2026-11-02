@@ -1,0 +1,997 @@
+{
+  "credentials": [
+    {
+      "id": "hivlqxtyd2c62l7g",
+      "displayName": "prod/ledger-signing-key",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/ledger-signing-key",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "resolution": "resolved",
+      "verdict": "BLOCKED",
+      "reason": "Sync is failing for ledger/ledger-signing-key. Fix sync first.",
+      "maxStaleWindow": "Up to 1h without force-sync, plus restart time",
+      "namespaces": [
+        "ledger"
+      ],
+      "bindingCount": 1,
+      "consumerCount": 1,
+      "producerCount": 0
+    },
+    {
+      "id": "thtebl3kpt7usqha",
+      "displayName": "find:path=prod/fraud/",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "find:path=prod/fraud/",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "resolution": "unresolved_find",
+      "verdict": "UNKNOWN",
+      "reason": "A dataFrom.find selector matches keys by pattern. Without provider access Rotaseer cannot tell which keys it reads.",
+      "maxStaleWindow": "Up to 30m without force-sync, plus restart time",
+      "namespaces": [
+        "fraud"
+      ],
+      "bindingCount": 1,
+      "consumerCount": 1,
+      "producerCount": 0
+    },
+    {
+      "id": "w77q3mmzypexfsqj",
+      "displayName": "prod/orders-db",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/orders-db",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "resolution": "resolved",
+      "verdict": "NEEDS_STEPS",
+      "reason": "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.",
+      "maxStaleWindow": "Up to 1h without force-sync, plus restart time",
+      "namespaces": [
+        "billing",
+        "checkout"
+      ],
+      "bindingCount": 2,
+      "consumerCount": 2,
+      "producerCount": 0
+    },
+    {
+      "id": "vjsukd56pwe7jwqn",
+      "displayName": "prod/reports-readonly-db",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/reports-readonly-db",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "resolution": "resolved",
+      "verdict": "NEEDS_STEPS",
+      "reason": "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.",
+      "maxStaleWindow": "Up to 1h without force-sync",
+      "namespaces": [
+        "reporting"
+      ],
+      "bindingCount": 1,
+      "consumerCount": 1,
+      "producerCount": 0
+    }
+  ],
+  "details": {
+    "hivlqxtyd2c62l7g": {
+      "id": "hivlqxtyd2c62l7g",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/ledger-signing-key",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "displayName": "prod/ledger-signing-key",
+      "properties": [],
+      "bindings": [
+        {
+          "externalSecret": {
+            "kind": "ExternalSecret",
+            "namespace": "ledger",
+            "name": "ledger-signing-key"
+          },
+          "targetSecret": "ledger-signing-key",
+          "source": "data",
+          "refreshPolicy": "Periodic",
+          "refreshInterval": "1h",
+          "syncState": "failed",
+          "storeState": "healthy",
+          "consumers": [
+            {
+              "workload": {
+                "kind": "Deployment",
+                "namespace": "ledger",
+                "name": "ledger-api"
+              },
+              "mode": "volume",
+              "reloadHint": "none",
+              "oldestReadyPodStart": "2026-10-28T08:12:00Z",
+              "rolloutComplete": true
+            }
+          ]
+        }
+      ],
+      "producers": [],
+      "plan": {
+        "verdict": "BLOCKED",
+        "reasons": [
+          "Sync is failing for ledger/ledger-signing-key. Fix sync first.",
+          "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.",
+          "The mounted file updates, but the app is not marked to reload it (rotaseer.io/reload=hot), so restart to be sure."
+        ],
+        "notes": [],
+        "steps": [
+          {
+            "order": 1,
+            "kind": "fix",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "ledger",
+              "name": "ledger-signing-key"
+            },
+            "command": "kubectl describe externalsecret ledger-signing-key -n ledger",
+            "reason": "ESO reports Ready=False. A new value would not reach the Secret.",
+            "automatic": false
+          },
+          {
+            "order": 2,
+            "kind": "rotate_remote",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/ledger-signing-key"
+            },
+            "command": "aws secretsmanager put-secret-value --secret-id prod/ledger-signing-key --secret-string file://new-secret.json --region eu-west-1",
+            "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
+            "automatic": false
+          },
+          {
+            "order": 3,
+            "kind": "force_sync",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "ledger",
+              "name": "ledger-signing-key"
+            },
+            "command": "kubectl annotate externalsecret ledger-signing-key force-sync=$(date +%s) --overwrite -n ledger",
+            "reason": "Without it the Secret keeps the old value for up to 1h.",
+            "automatic": false
+          },
+          {
+            "order": 4,
+            "kind": "restart",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "ledger",
+              "name": "ledger-api"
+            },
+            "command": "kubectl rollout restart deployment/ledger-api -n ledger",
+            "reason": "The mounted file updates, but the app is not marked to reload it (rotaseer.io/reload=hot), so restart to be sure. Restart after force-sync updates the Secret.",
+            "automatic": false
+          },
+          {
+            "order": 5,
+            "kind": "verify",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "ledger",
+              "name": "ledger-api"
+            },
+            "command": "kubectl rollout status deployment/ledger-api -n ledger --timeout=5m",
+            "reason": "This proves new pods are running. It does not prove the app authenticated.",
+            "automatic": false
+          },
+          {
+            "order": 6,
+            "kind": "retire",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/ledger-signing-key"
+            },
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/ledger-signing-key --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
+            "automatic": false
+          }
+        ],
+        "maxStaleWindow": "Up to 1h without force-sync, plus restart time"
+      },
+      "resolution": "resolved"
+    },
+    "thtebl3kpt7usqha": {
+      "id": "thtebl3kpt7usqha",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "find:path=prod/fraud/",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "displayName": "find:path=prod/fraud/",
+      "properties": [],
+      "bindings": [
+        {
+          "externalSecret": {
+            "kind": "ExternalSecret",
+            "namespace": "fraud",
+            "name": "fraud-model-keys"
+          },
+          "targetSecret": "fraud-model-keys",
+          "source": "find",
+          "refreshPolicy": "Periodic",
+          "refreshInterval": "30m",
+          "syncState": "healthy",
+          "storeState": "healthy",
+          "consumers": [
+            {
+              "workload": {
+                "kind": "Deployment",
+                "namespace": "fraud",
+                "name": "scoring-api"
+              },
+              "mode": "envFrom",
+              "container": "scoring",
+              "reloadHint": "none",
+              "oldestReadyPodStart": "2026-10-28T08:12:00Z",
+              "rolloutComplete": true
+            }
+          ]
+        }
+      ],
+      "producers": [],
+      "plan": {
+        "verdict": "UNKNOWN",
+        "reasons": [
+          "A dataFrom.find selector matches keys by pattern. Without provider access Rotaseer cannot tell which keys it reads.",
+          "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.",
+          "Environment variables are read at container start, so running pods keep the old value until they restart."
+        ],
+        "notes": [],
+        "steps": [
+          {
+            "order": 1,
+            "kind": "rotate_remote",
+            "target": {
+              "kind": "Credential",
+              "name": "find:path=prod/fraud/"
+            },
+            "command": "",
+            "reason": "Find out which keys the selector matches, then rotate each one. Rotaseer never reads or writes values.",
+            "automatic": false
+          },
+          {
+            "order": 2,
+            "kind": "force_sync",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "fraud",
+              "name": "fraud-model-keys"
+            },
+            "command": "kubectl annotate externalsecret fraud-model-keys force-sync=$(date +%s) --overwrite -n fraud",
+            "reason": "Without it the Secret keeps the old value for up to 30m.",
+            "automatic": false
+          },
+          {
+            "order": 3,
+            "kind": "restart",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "fraud",
+              "name": "scoring-api"
+            },
+            "command": "kubectl rollout restart deployment/scoring-api -n fraud",
+            "reason": "Environment variables are read at container start, so running pods keep the old value until they restart. Restart after force-sync updates the Secret.",
+            "automatic": false
+          },
+          {
+            "order": 4,
+            "kind": "verify",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "fraud",
+              "name": "scoring-api"
+            },
+            "command": "kubectl rollout status deployment/scoring-api -n fraud --timeout=5m",
+            "reason": "This proves new pods are running. It does not prove the app authenticated.",
+            "automatic": false
+          },
+          {
+            "order": 5,
+            "kind": "retire",
+            "target": {
+              "kind": "Credential",
+              "name": "find:path=prod/fraud/"
+            },
+            "command": "",
+            "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
+            "automatic": false
+          }
+        ],
+        "maxStaleWindow": "Up to 30m without force-sync, plus restart time"
+      },
+      "resolution": "unresolved_find"
+    },
+    "vjsukd56pwe7jwqn": {
+      "id": "vjsukd56pwe7jwqn",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/reports-readonly-db",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "displayName": "prod/reports-readonly-db",
+      "properties": [
+        "password"
+      ],
+      "bindings": [
+        {
+          "externalSecret": {
+            "kind": "ExternalSecret",
+            "namespace": "reporting",
+            "name": "reports-readonly-db"
+          },
+          "targetSecret": "reports-readonly-db",
+          "source": "data",
+          "refreshPolicy": "Periodic",
+          "refreshInterval": "1h",
+          "syncState": "healthy",
+          "storeState": "healthy",
+          "consumers": [
+            {
+              "workload": {
+                "kind": "CronJob",
+                "namespace": "reporting",
+                "name": "nightly-export"
+              },
+              "mode": "env",
+              "container": "export",
+              "reloadHint": "none",
+              "rolloutComplete": false
+            }
+          ]
+        }
+      ],
+      "producers": [],
+      "plan": {
+        "verdict": "NEEDS_STEPS",
+        "reasons": [
+          "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now."
+        ],
+        "notes": [
+          "CronJob reporting/nightly-export: the next run picks up the new value after sync."
+        ],
+        "steps": [
+          {
+            "order": 1,
+            "kind": "rotate_remote",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/reports-readonly-db"
+            },
+            "command": "aws secretsmanager put-secret-value --secret-id prod/reports-readonly-db --secret-string file://new-secret.json --region eu-west-1",
+            "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
+            "automatic": false
+          },
+          {
+            "order": 2,
+            "kind": "force_sync",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "reporting",
+              "name": "reports-readonly-db"
+            },
+            "command": "kubectl annotate externalsecret reports-readonly-db force-sync=$(date +%s) --overwrite -n reporting",
+            "reason": "Without it the Secret keeps the old value for up to 1h.",
+            "automatic": false
+          },
+          {
+            "order": 3,
+            "kind": "retire",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/reports-readonly-db"
+            },
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/reports-readonly-db --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
+            "automatic": false
+          }
+        ],
+        "maxStaleWindow": "Up to 1h without force-sync"
+      },
+      "resolution": "resolved"
+    },
+    "w77q3mmzypexfsqj": {
+      "id": "w77q3mmzypexfsqj",
+      "key": {
+        "provider": "aws-secretsmanager",
+        "region": "eu-west-1",
+        "key": "prod/orders-db",
+        "storeRef": "ClusterSecretStore/aws-prod"
+      },
+      "displayName": "prod/orders-db",
+      "properties": [
+        "password"
+      ],
+      "bindings": [
+        {
+          "externalSecret": {
+            "kind": "ExternalSecret",
+            "namespace": "billing",
+            "name": "orders-db"
+          },
+          "parent": {
+            "kind": "ClusterExternalSecret",
+            "name": "orders-db"
+          },
+          "targetSecret": "orders-db",
+          "source": "data",
+          "refreshPolicy": "Periodic",
+          "refreshInterval": "1h",
+          "syncState": "healthy",
+          "storeState": "healthy",
+          "consumers": [
+            {
+              "workload": {
+                "kind": "Deployment",
+                "namespace": "billing",
+                "name": "invoice-worker"
+              },
+              "mode": "subPath",
+              "reloadHint": "none",
+              "oldestReadyPodStart": "2026-10-28T08:12:00Z",
+              "rolloutComplete": true
+            }
+          ]
+        },
+        {
+          "externalSecret": {
+            "kind": "ExternalSecret",
+            "namespace": "checkout",
+            "name": "orders-db"
+          },
+          "parent": {
+            "kind": "ClusterExternalSecret",
+            "name": "orders-db"
+          },
+          "targetSecret": "orders-db",
+          "source": "data",
+          "refreshPolicy": "Periodic",
+          "refreshInterval": "1h",
+          "syncState": "healthy",
+          "storeState": "healthy",
+          "consumers": [
+            {
+              "workload": {
+                "kind": "Deployment",
+                "namespace": "checkout",
+                "name": "checkout-api"
+              },
+              "mode": "env",
+              "container": "api",
+              "reloadHint": "reloader",
+              "verifyUrl": "http://checkout-api.checkout.svc:8080/healthz/db",
+              "oldestReadyPodStart": "2026-10-28T08:12:00Z",
+              "rolloutComplete": true
+            }
+          ]
+        }
+      ],
+      "producers": [],
+      "plan": {
+        "verdict": "NEEDS_STEPS",
+        "reasons": [
+          "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.",
+          "A subPath mount never receives Secret updates, so the file keeps the old value until the pod restarts.",
+          "Environment variables are read at container start, so running pods keep the old value until they restart."
+        ],
+        "notes": [
+          "Consumers span 2 namespaces (billing, checkout). Steps are grouped per namespace."
+        ],
+        "steps": [
+          {
+            "order": 1,
+            "kind": "rotate_remote",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/orders-db"
+            },
+            "command": "aws secretsmanager put-secret-value --secret-id prod/orders-db --secret-string file://new-secret.json --region eu-west-1",
+            "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
+            "automatic": false
+          },
+          {
+            "order": 2,
+            "kind": "force_sync",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "billing",
+              "name": "orders-db"
+            },
+            "command": "kubectl annotate externalsecret orders-db force-sync=$(date +%s) --overwrite -n billing",
+            "reason": "Without it the Secret keeps the old value for up to 1h.",
+            "automatic": false
+          },
+          {
+            "order": 3,
+            "kind": "force_sync",
+            "target": {
+              "kind": "ExternalSecret",
+              "namespace": "checkout",
+              "name": "orders-db"
+            },
+            "command": "kubectl annotate externalsecret orders-db force-sync=$(date +%s) --overwrite -n checkout",
+            "reason": "Without it the Secret keeps the old value for up to 1h.",
+            "automatic": false
+          },
+          {
+            "order": 4,
+            "kind": "restart",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "command": "kubectl rollout restart deployment/invoice-worker -n billing",
+            "reason": "A subPath mount never receives Secret updates, so the file keeps the old value until the pod restarts. Restart after force-sync updates the Secret.",
+            "automatic": false
+          },
+          {
+            "order": 5,
+            "kind": "restart",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "command": "kubectl rollout restart deployment/checkout-api -n checkout",
+            "reason": "Reloader restarts it after the Secret changes. Automatic, verify only.",
+            "automatic": true
+          },
+          {
+            "order": 6,
+            "kind": "verify",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "command": "kubectl rollout status deployment/invoice-worker -n billing --timeout=5m",
+            "reason": "This proves new pods are running. It does not prove the app authenticated.",
+            "automatic": false
+          },
+          {
+            "order": 7,
+            "kind": "verify",
+            "target": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "command": "curl -fsS http://checkout-api.checkout.svc:8080/healthz/db",
+            "reason": "The app check proves it authenticates with the current credential.",
+            "automatic": false
+          },
+          {
+            "order": 8,
+            "kind": "retire",
+            "target": {
+              "kind": "Credential",
+              "name": "prod/orders-db"
+            },
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/orders-db --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
+            "automatic": false
+          }
+        ],
+        "maxStaleWindow": "Up to 1h without force-sync, plus restart time"
+      },
+      "resolution": "resolved"
+    }
+  },
+  "settings": {
+    "aws": {
+      "connected": false,
+      "message": "Plans use cluster data only. Version history and last access are not shown."
+    },
+    "capabilities": {
+      "credentialInventory": true,
+      "rotationPlans": true
+    },
+    "connectionStatus": "healthy",
+    "eso": {
+      "state": "supported",
+      "groupVersion": "external-secrets.io/v1",
+      "externalSecrets": true,
+      "secretStores": true,
+      "clusterSecretStores": true,
+      "clusterExternalSecrets": true,
+      "pushSecrets": true
+    },
+    "eventsWatch": {
+      "enabled": false,
+      "message": "Not built yet. Without it Rotaseer cannot see when ESO updated a Secret."
+    },
+    "namespaceCount": 5,
+    "namespaces": [
+      "billing",
+      "checkout",
+      "fraud",
+      "ledger",
+      "reporting"
+    ],
+    "observedAt": "2026-11-02T09:55:00Z",
+    "permissions": {
+      "mode": "read-only",
+      "mutationsEnabled": false,
+      "secretObjectsRequested": false
+    },
+    "persistence": {
+      "mode": "memory",
+      "path": ""
+    },
+    "supportedResourceTypes": [
+      "ExternalSecret",
+      "SecretStore",
+      "ClusterSecretStore",
+      "ClusterExternalSecret",
+      "PushSecret",
+      "Deployment",
+      "StatefulSet",
+      "DaemonSet",
+      "Job",
+      "CronJob",
+      "Pod"
+    ],
+    "verification": {
+      "enabled": false,
+      "message": "Live rotation verification needs the ESO event watcher, which is not built yet."
+    }
+  },
+  "story": [
+    {
+      "id": "plan",
+      "title": "Can I rotate now?",
+      "summary": "The plan says it needs steps. Force-sync 2 ExternalSecrets, restart invoice-worker, let Reloader restart checkout-api, then verify. Up to 1h without force-sync, plus restart time.",
+      "at": "2026-11-02T09:55:00Z",
+      "credentialId": "w77q3mmzypexfsqj",
+      "rotation": null
+    },
+    {
+      "id": "execute",
+      "title": "A human rotates the value",
+      "summary": "An operator runs put-secret-value. Rotaseer sees a new current version and starts tracking.",
+      "at": "2026-11-02T10:00:00Z",
+      "credentialId": "w77q3mmzypexfsqj",
+      "rotation": {
+        "id": "gs53twz3tc5qfle7",
+        "credentialId": "w77q3mmzypexfsqj",
+        "t0": "2026-11-02T10:00:00Z",
+        "newVersion": "7f3c9a2e-1b4d-4c8a-9e21-5d6f0a8b3c71",
+        "oldVersion": "2c81e5f0-9a3b-4d27-8c64-1e0f7b9d2a55",
+        "state": "PENDING_SYNC",
+        "bindings": [
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "billing",
+              "name": "orders-db"
+            },
+            "status": "pending_sync"
+          },
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "checkout",
+              "name": "orders-db"
+            },
+            "status": "pending_sync"
+          }
+        ],
+        "consumers": [
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "mode": "subPath",
+            "status": "pending_sync",
+            "grade": "D",
+            "evidence": [
+              "No Updated event for billing/orders-db since 2026-11-02T10:00:00Z."
+            ],
+            "observedAt": "2026-11-02T10:00:30Z"
+          },
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "mode": "env",
+            "status": "pending_sync",
+            "grade": "D",
+            "evidence": [
+              "No Updated event for checkout/orders-db since 2026-11-02T10:00:00Z."
+            ],
+            "observedAt": "2026-11-02T10:00:30Z"
+          }
+        ],
+        "retire": {
+          "recommended": false,
+          "blockers": [
+            "billing/orders-db has not synced the new version.",
+            "checkout/orders-db has not synced the new version.",
+            "billing/invoice-worker is at grade D (pending sync).",
+            "checkout/checkout-api is at grade D (pending sync)."
+          ],
+          "notes": [
+            "LastAccessedDate has day resolution only.",
+            "ESO reads the value with its own role, so provider access logs cannot show which workload still uses the old version."
+          ],
+          "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
+        },
+        "summary": "Credential prod/orders-db rotated. 0 ExternalSecrets updated. 0 of 2 workloads adopted (D, D). AWSPREVIOUS retire not recommended yet.",
+        "evaluatedAt": "2026-11-02T10:00:30Z"
+      }
+    },
+    {
+      "id": "verify",
+      "title": "Rotaseer checks every consumer",
+      "summary": "checkout-api restarted through Reloader and its verify URL returned 200, so it gets grade A. invoice-worker still runs pods from before the update.",
+      "at": "2026-11-02T10:05:00Z",
+      "credentialId": "w77q3mmzypexfsqj",
+      "rotation": {
+        "id": "gs53twz3tc5qfle7",
+        "credentialId": "w77q3mmzypexfsqj",
+        "t0": "2026-11-02T10:00:00Z",
+        "newVersion": "7f3c9a2e-1b4d-4c8a-9e21-5d6f0a8b3c71",
+        "oldVersion": "2c81e5f0-9a3b-4d27-8c64-1e0f7b9d2a55",
+        "state": "CONSUMERS_PENDING",
+        "bindings": [
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "billing",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:02:00Z"
+          },
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "checkout",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:01:00Z"
+          }
+        ],
+        "consumers": [
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "mode": "subPath",
+            "status": "pending_restart",
+            "grade": "D",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:02:00Z.",
+              "Oldest ready pod started at 2026-10-28T08:12:00Z, before the update. It still holds the old value."
+            ],
+            "observedAt": "2026-11-02T10:05:00Z"
+          },
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "mode": "env",
+            "status": "adopted",
+            "grade": "A",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:01:00Z.",
+              "Oldest ready pod started at 2026-11-02T10:02:10Z, after the update.",
+              "Rollout complete.",
+              "Verify URL returned 200 at 2026-11-02T10:03:30Z."
+            ],
+            "adoptedAt": "2026-11-02T10:02:10Z",
+            "observedAt": "2026-11-02T10:04:00Z"
+          }
+        ],
+        "retire": {
+          "recommended": false,
+          "blockers": [
+            "billing/invoice-worker is at grade D (pending restart)."
+          ],
+          "notes": [
+            "LastAccessedDate has day resolution only.",
+            "ESO reads the value with its own role, so provider access logs cannot show which workload still uses the old version."
+          ],
+          "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
+        },
+        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 1 of 2 workloads adopted (A, D). AWSPREVIOUS retire not recommended yet.",
+        "evaluatedAt": "2026-11-02T10:05:00Z"
+      }
+    },
+    {
+      "id": "restart",
+      "title": "The operator restarts invoice-worker",
+      "summary": "The rollout finished and every new pod started after the update, so invoice-worker gets grade B.",
+      "at": "2026-11-02T10:10:00Z",
+      "credentialId": "w77q3mmzypexfsqj",
+      "rotation": {
+        "id": "gs53twz3tc5qfle7",
+        "credentialId": "w77q3mmzypexfsqj",
+        "t0": "2026-11-02T10:00:00Z",
+        "newVersion": "7f3c9a2e-1b4d-4c8a-9e21-5d6f0a8b3c71",
+        "oldVersion": "2c81e5f0-9a3b-4d27-8c64-1e0f7b9d2a55",
+        "state": "VERIFIED",
+        "bindings": [
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "billing",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:02:00Z"
+          },
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "checkout",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:01:00Z"
+          }
+        ],
+        "consumers": [
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "mode": "subPath",
+            "status": "adopted",
+            "grade": "B",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:02:00Z.",
+              "Oldest ready pod started at 2026-11-02T10:08:20Z, after the update.",
+              "Rollout complete."
+            ],
+            "adoptedAt": "2026-11-02T10:08:20Z",
+            "observedAt": "2026-11-02T10:09:00Z"
+          },
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "mode": "env",
+            "status": "adopted",
+            "grade": "A",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:01:00Z.",
+              "Oldest ready pod started at 2026-11-02T10:02:10Z, after the update.",
+              "Rollout complete.",
+              "Verify URL returned 200 at 2026-11-02T10:03:30Z."
+            ],
+            "adoptedAt": "2026-11-02T10:02:10Z",
+            "observedAt": "2026-11-02T10:04:00Z"
+          }
+        ],
+        "retire": {
+          "recommended": false,
+          "blockers": [
+            "Soak time not reached. 23h 58m left."
+          ],
+          "notes": [
+            "LastAccessedDate has day resolution only.",
+            "ESO reads the value with its own role, so provider access logs cannot show which workload still uses the old version."
+          ],
+          "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
+        },
+        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). AWSPREVIOUS retire not recommended yet.",
+        "evaluatedAt": "2026-11-02T10:10:00Z"
+      }
+    },
+    {
+      "id": "retire",
+      "title": "Retire the old version",
+      "summary": "The soak time has passed and the old version shows no access after the adoption day, so Rotaseer recommends retiring it.",
+      "at": "2026-11-03T10:15:00Z",
+      "credentialId": "w77q3mmzypexfsqj",
+      "rotation": {
+        "id": "gs53twz3tc5qfle7",
+        "credentialId": "w77q3mmzypexfsqj",
+        "t0": "2026-11-02T10:00:00Z",
+        "newVersion": "7f3c9a2e-1b4d-4c8a-9e21-5d6f0a8b3c71",
+        "oldVersion": "2c81e5f0-9a3b-4d27-8c64-1e0f7b9d2a55",
+        "state": "RETIRE_READY",
+        "bindings": [
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "billing",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:02:00Z"
+          },
+          {
+            "externalSecret": {
+              "kind": "ExternalSecret",
+              "namespace": "checkout",
+              "name": "orders-db"
+            },
+            "status": "updated",
+            "updatedAt": "2026-11-02T10:01:00Z"
+          }
+        ],
+        "consumers": [
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "billing",
+              "name": "invoice-worker"
+            },
+            "mode": "subPath",
+            "status": "adopted",
+            "grade": "B",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:02:00Z.",
+              "Oldest ready pod started at 2026-11-02T10:08:20Z, after the update.",
+              "Rollout complete."
+            ],
+            "adoptedAt": "2026-11-02T10:08:20Z",
+            "observedAt": "2026-11-02T10:09:00Z"
+          },
+          {
+            "workload": {
+              "kind": "Deployment",
+              "namespace": "checkout",
+              "name": "checkout-api"
+            },
+            "mode": "env",
+            "status": "adopted",
+            "grade": "A",
+            "evidence": [
+              "Secret updated at 2026-11-02T10:01:00Z.",
+              "Oldest ready pod started at 2026-11-02T10:02:10Z, after the update.",
+              "Rollout complete.",
+              "Verify URL returned 200 at 2026-11-02T10:03:30Z."
+            ],
+            "adoptedAt": "2026-11-02T10:02:10Z",
+            "observedAt": "2026-11-02T10:04:00Z"
+          }
+        ],
+        "retire": {
+          "recommended": true,
+          "blockers": [],
+          "notes": [
+            "LastAccessedDate has day resolution only.",
+            "ESO reads the value with its own role, so provider access logs cannot show which workload still uses the old version."
+          ],
+          "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
+        },
+        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). AWSPREVIOUS retire recommended.",
+        "evaluatedAt": "2026-11-03T10:15:00Z"
+      }
+    }
+  ]
+}

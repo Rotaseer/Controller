@@ -1,105 +1,134 @@
-export type CollectionStatus = {
-  state: string;
-  lastAttemptAt?: string;
-  lastSuccessAt?: string;
-  errorCategory?: string;
-  namespaceCount: number;
-  namespaces: string[];
-};
+export type Verdict = "SAFE" | "NEEDS_STEPS" | "BLOCKED" | "UNKNOWN";
 
-export type ESOCapability = {
-  state: string;
-  groupVersion?: string;
-  externalSecrets: boolean;
-  secretStores: boolean;
-  clusterSecretStores: boolean;
-};
-
-export type SecretReference = {
-  secretName: string;
-  mechanism: string;
-  containerName?: string;
-  volumeName?: string;
-  subPath?: boolean;
-};
-
-export type ExternalSecret = {
-  namespace: string;
-  name: string;
-  targetSecret: string;
-  storeReference: { kind: string; name: string; namespace?: string };
-  refreshPolicy?: string;
-  refreshInterval?: string;
-  syncState: string;
-  conditions: Array<{ type: string; status: string; reason?: string; lastTransitionTime?: string }>;
-  refreshTime?: string;
-};
-
-export type Workload = {
+export interface ObjectRef {
   kind: string;
-  namespace: string;
-  name: string;
-  secretReferences: SecretReference[];
-  lastObservedPodStart?: string;
-};
-
-export type Finding = {
-  id: string;
-  severity: string;
-  resourceKind: string;
-  resourceNamespace?: string;
-  resourceName: string;
-  title: string;
-  description: string;
-  evidence: string[];
-  recommendation: string;
-  confidence: string;
-  observedAt: string;
-};
-
-export type RecentChange = {
-  id: string;
-  resourceKind: string;
   namespace?: string;
   name: string;
-  changeType: string;
-  summary: string;
+}
+
+export interface CredentialKey {
+  provider: string;
+  account?: string;
+  region: string;
+  key: string;
+  storeRef: string;
+}
+
+export interface CredentialSummary {
+  id: string;
+  displayName: string;
+  key: CredentialKey;
+  resolution: string;
+  verdict: Verdict;
+  reason?: string;
+  maxStaleWindow: string;
+  namespaces: string[];
+  bindingCount: number;
+  consumerCount: number;
+  producerCount: number;
+}
+
+export interface Consumer {
+  workload: ObjectRef;
+  mode: string;
+  container?: string;
+  reloadHint: string;
+  verifyUrl?: string;
+  oldestReadyPodStart?: string;
+  rolloutComplete: boolean;
+  running?: boolean;
+}
+
+export interface Binding {
+  externalSecret: ObjectRef;
+  parent?: ObjectRef;
+  targetSecret: string;
+  source?: string;
+  versionPin?: string;
+  refreshPolicy: string;
+  refreshInterval: string;
+  syncState: string;
+  storeState?: string;
+  consumers: Consumer[];
+}
+
+export interface PlanStep {
+  order: number;
+  kind: string;
+  target: ObjectRef;
+  command: string;
+  reason: string;
+  automatic: boolean;
+}
+
+export interface RotationPlan {
+  verdict: Verdict;
+  reasons: string[];
+  notes?: string[];
+  steps: PlanStep[];
+  maxStaleWindow: string;
+}
+
+export interface Credential {
+  id: string;
+  key: CredentialKey;
+  displayName: string;
+  properties: string[];
+  bindings: Binding[];
+  producers: ObjectRef[];
+  plan: RotationPlan;
+  resolution: string;
+}
+
+export interface ConsumerProof {
+  workload: ObjectRef;
+  mode: string;
+  status: string;
+  grade: "A" | "B" | "C" | "D";
+  evidence: string[];
+  adoptedAt?: string;
   observedAt: string;
-};
+}
 
-export type Overview = {
-  externalSecretCount: number;
-  workloadCount: number;
-  healthySynchronizations: number;
-  failedSynchronizations: number;
-  unknownSynchronizations: number;
-  workloadsWithRisks: number;
-  findingsBySeverity: Record<string, number>;
-  recentChanges: RecentChange[];
-  collection: CollectionStatus;
-};
+export interface Rotation {
+  id: string;
+  credentialId: string;
+  t0: string;
+  newVersion: string;
+  oldVersion: string;
+  state: string;
+  bindings: Array<{ externalSecret: ObjectRef; status: string; updatedAt?: string }>;
+  consumers: ConsumerProof[];
+  retire: { recommended: boolean; blockers: string[]; notes?: string[]; oldVersionLastAccessed?: string };
+  summary: string;
+  evaluatedAt: string;
+}
 
-export type Settings = {
+export interface Settings {
   connectionStatus: string;
-  eso: ESOCapability;
-  namespaceCount: number;
+  eso: { state: string; groupVersion?: string; [resource: string]: unknown };
   namespaces: string[];
   supportedResourceTypes: string[];
   permissions: { mode: string; secretObjectsRequested: boolean; mutationsEnabled: boolean };
-  observedAt: string;
-};
+  aws?: { connected: boolean; message: string };
+  eventsWatch?: { enabled: boolean; message: string };
+  verification?: { enabled: boolean; message: string };
+  persistence?: { mode: string; path: string };
+  observedAt?: string;
+}
 
-export type ListResponse<T> = {
-  items: T[];
-  count: number;
-  total: number;
-  observedAt: string;
-};
+export interface StoryStep {
+  id: string;
+  title: string;
+  summary: string;
+  at: string;
+  credentialId: string;
+  rotation: Rotation | null;
+}
 
-export type DashboardData = {
-  overview: Overview;
-  externalSecrets: ListResponse<ExternalSecret>;
-  workloads: ListResponse<Workload>;
-  findings: ListResponse<Finding>;
+export interface Fixture {
+  credentials: CredentialSummary[];
+  details: Record<string, Credential>;
   settings: Settings;
-};
+  story: StoryStep[];
+}
