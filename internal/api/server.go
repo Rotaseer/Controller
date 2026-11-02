@@ -7,11 +7,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/riseagain-digital/rotaseer/internal/analyzer"
 	"github.com/riseagain-digital/rotaseer/internal/model"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -42,6 +44,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/workloads", s.workloads)
 	mux.HandleFunc("GET /api/v1/findings", s.findings)
 	mux.HandleFunc("GET /api/v1/dependencies/{namespace}/{externalsecret}", s.dependencies)
+	mux.HandleFunc("GET /api/v1/credentials", s.credentials)
+	mux.HandleFunc("GET /api/v1/credentials/{id}", s.credential)
+	mux.HandleFunc("GET /api/v1/credentials/{id}/plan", s.credentialPlan)
 	mux.HandleFunc("GET /api/v1/settings", s.settings)
 	mux.HandleFunc("/api/v1/", s.fallback)
 	mux.HandleFunc("/api", s.fallback)
@@ -136,7 +141,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) externalSecrets(w http.ResponseWriter, r *http.Request) {
-	if !validateListFilters(w, r, false) {
+	if !validateListFilters(w, r) {
 		return
 	}
 	snapshot := s.reader.Snapshot()
@@ -185,7 +190,7 @@ func (s *Server) externalSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workloads(w http.ResponseWriter, r *http.Request) {
-	if !validateListFilters(w, r, false) {
+	if !validateListFilters(w, r) {
 		return
 	}
 	snapshot := s.reader.Snapshot()
@@ -205,7 +210,7 @@ func (s *Server) workloads(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
-	if !validateListFilters(w, r, true) {
+	if !validateListFilters(w, r, "severity") {
 		return
 	}
 	snapshot := s.reader.Snapshot()
@@ -258,16 +263,159 @@ func (s *Server) dependencies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	snapshot := s.reader.Snapshot()
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, Settings(s.reader.Snapshot()))
+}
+
+// Settings reports what this install can and cannot do today.
+func Settings(snapshot model.Snapshot) map[string]interface{} {
+	return map[string]interface{}{
 		"connectionStatus":       snapshot.Collection.State,
 		"eso":                    snapshot.ESO,
 		"namespaceCount":         snapshot.Collection.NamespaceCount,
 		"namespaces":             snapshot.Collection.Namespaces,
-		"supportedResourceTypes": []string{"ExternalSecret", "SecretStore", "ClusterSecretStore", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"},
+		"supportedResourceTypes": []string{"ExternalSecret", "SecretStore", "ClusterSecretStore", "ClusterExternalSecret", "PushSecret", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"},
 		"permissions":            map[string]interface{}{"mode": "read-only", "secretObjectsRequested": false, "mutationsEnabled": false},
-		"observedAt":             snapshot.CollectedAt,
+		"capabilities":           map[string]interface{}{"credentialInventory": true, "rotationPlans": true},
+		"aws": map[string]interface{}{
+			"connected": false,
+			"message":   "Plans use cluster data only. Version history and last access are not shown.",
+		},
+		"eventsWatch": map[string]interface{}{
+			"enabled": false,
+			"message": "Not built yet. Without it Rotaseer cannot see when ESO updated a Secret.",
+		},
+		"verification": map[string]interface{}{
+			"enabled": false,
+			"message": "Live rotation verification needs the ESO event watcher, which is not built yet.",
+		},
+		"persistence": map[string]interface{}{"mode": "memory", "path": ""},
+		"observedAt":  snapshot.CollectedAt,
+	}
+}
+
+// CredentialSummary is one row of the credential list.
+type CredentialSummary struct {
+	ID             string              `json:"id"`
+	DisplayName    string              `json:"displayName"`
+	Key            model.CredentialKey `json:"key"`
+	Resolution     string              `json:"resolution"`
+	Verdict        string              `json:"verdict"`
+	Reason         string              `json:"reason"`
+	MaxStaleWindow string              `json:"maxStaleWindow"`
+	Namespaces     []string            `json:"namespaces"`
+	BindingCount   int                 `json:"bindingCount"`
+	ConsumerCount  int                 `json:"consumerCount"`
+	ProducerCount  int                 `json:"producerCount"`
+}
+
+func Summarize(credential model.Credential) CredentialSummary {
+	summary := CredentialSummary{
+		ID: credential.ID, DisplayName: credential.DisplayName, Key: credential.Key, Resolution: credential.Resolution,
+		Verdict: credential.Plan.Verdict, MaxStaleWindow: credential.Plan.MaxStaleWindow, Namespaces: []string{},
+		BindingCount: len(credential.Bindings), ProducerCount: len(credential.Producers),
+	}
+	if len(credential.Plan.Reasons) > 0 {
+		summary.Reason = credential.Plan.Reasons[0]
+	}
+	workloads := map[model.ObjectRef]struct{}{}
+	for _, binding := range credential.Bindings {
+		if !oneOf(binding.ExternalSecret.Namespace, summary.Namespaces...) {
+			summary.Namespaces = append(summary.Namespaces, binding.ExternalSecret.Namespace)
+		}
+		for _, consumer := range binding.Consumers {
+			workloads[consumer.Workload] = struct{}{}
+		}
+	}
+	sort.Strings(summary.Namespaces)
+	summary.ConsumerCount = len(workloads)
+	return summary
+}
+
+// SortedSummaries lists credentials worst verdict first, then by name.
+func SortedSummaries(credentials []model.Credential) []CredentialSummary {
+	items := make([]CredentialSummary, 0, len(credentials))
+	for _, credential := range credentials {
+		items = append(items, Summarize(credential))
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left, right := analyzer.VerdictRank(items[i].Verdict), analyzer.VerdictRank(items[j].Verdict)
+		if left != right {
+			return left > right
+		}
+		return items[i].DisplayName < items[j].DisplayName
 	})
+	return items
+}
+
+func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
+	if !validateListFilters(w, r, "verdict") {
+		return
+	}
+	snapshot := s.reader.Snapshot()
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
+	verdict := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("verdict")))
+	namespace := r.URL.Query().Get("namespace")
+	byID := make(map[string]model.Credential, len(snapshot.Credentials))
+	for _, credential := range snapshot.Credentials {
+		byID[credential.ID] = credential
+	}
+	items := make([]CredentialSummary, 0, len(snapshot.Credentials))
+	for _, item := range SortedSummaries(snapshot.Credentials) {
+		if verdict != "" && item.Verdict != verdict {
+			continue
+		}
+		if namespace != "" && !oneOf(namespace, item.Namespaces...) {
+			continue
+		}
+		if query != "" && !strings.Contains(credentialSearchText(byID[item.ID]), query) {
+			continue
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, listResponse(items, snapshot.CollectedAt, r))
+}
+
+func credentialSearchText(credential model.Credential) string {
+	parts := []string{credential.DisplayName, credential.Key.Provider, credential.Key.Region, credential.Key.StoreRef}
+	for _, binding := range credential.Bindings {
+		parts = append(parts, binding.ExternalSecret.Namespace, binding.ExternalSecret.Name, binding.TargetSecret)
+		for _, consumer := range binding.Consumers {
+			parts = append(parts, consumer.Workload.Name)
+		}
+	}
+	return strings.ToLower(strings.Join(parts, " "))
+}
+
+var credentialIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
+
+func (s *Server) findCredential(w http.ResponseWriter, r *http.Request) (model.Credential, time.Time, bool) {
+	id := r.PathValue("id")
+	if !credentialIDPattern.MatchString(id) {
+		writeError(w, http.StatusBadRequest, "invalid_credential_id", "Credential id must be 16 lowercase base32 characters.")
+		return model.Credential{}, time.Time{}, false
+	}
+	snapshot := s.reader.Snapshot()
+	for _, credential := range snapshot.Credentials {
+		if credential.ID == id {
+			return credential, snapshot.CollectedAt, true
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", "The requested credential was not found in the current snapshot.")
+	return model.Credential{}, time.Time{}, false
+}
+
+func (s *Server) credential(w http.ResponseWriter, r *http.Request) {
+	if credential, observedAt, ok := s.findCredential(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"credential": credential, "observedAt": observedAt})
+	}
+}
+
+func (s *Server) credentialPlan(w http.ResponseWriter, r *http.Request) {
+	if credential, observedAt, ok := s.findCredential(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"credentialId": credential.ID, "displayName": credential.DisplayName, "plan": credential.Plan, "observedAt": observedAt,
+		})
+	}
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +453,8 @@ func listResponse[T any](items []T, observedAt time.Time, r *http.Request) map[s
 func validResourceName(value string) bool { return len(validation.IsDNS1123Subdomain(value)) == 0 }
 func validNamespace(value string) bool    { return len(validation.IsDNS1123Label(value)) == 0 }
 
-func validateListFilters(w http.ResponseWriter, r *http.Request, allowSeverity bool) bool {
+// validateListFilters checks the shared filters plus the extra ones a route allows.
+func validateListFilters(w http.ResponseWriter, r *http.Request, extra ...string) bool {
 	query := r.URL.Query()
 	search := query.Get("search")
 	if len([]rune(search)) > 100 {
@@ -317,8 +466,14 @@ func validateListFilters(w http.ResponseWriter, r *http.Request, allowSeverity b
 		return false
 	}
 	if severity := strings.ToLower(strings.TrimSpace(query.Get("severity"))); severity != "" {
-		if !allowSeverity || !oneOf(severity, "critical", "high", "medium", "low", "informational") {
+		if !oneOf("severity", extra...) || !oneOf(severity, "critical", "high", "medium", "low", "informational") {
 			writeError(w, http.StatusBadRequest, "invalid_severity", "Severity must be critical, high, medium, low, or informational.")
+			return false
+		}
+	}
+	if verdict := strings.ToUpper(strings.TrimSpace(query.Get("verdict"))); verdict != "" {
+		if !oneOf("verdict", extra...) || !oneOf(verdict, analyzer.VerdictSafe, analyzer.VerdictNeedsSteps, analyzer.VerdictBlocked, analyzer.VerdictUnknown) {
+			writeError(w, http.StatusBadRequest, "invalid_verdict", "Verdict must be SAFE, NEEDS_STEPS, BLOCKED, or UNKNOWN.")
 			return false
 		}
 	}

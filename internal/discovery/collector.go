@@ -10,6 +10,8 @@ import (
 	"github.com/riseagain-digital/rotaseer/internal/dependency"
 	"github.com/riseagain-digital/rotaseer/internal/model"
 	appworkloads "github.com/riseagain-digital/rotaseer/internal/workloads"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -22,7 +24,11 @@ var (
 	externalSecretsGVR = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
 	secretStoresGVR    = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "secretstores"}
 	clusterStoresGVR   = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "clustersecretstores"}
+	clusterESGVR       = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "clusterexternalsecrets"}
+	pushSecretsGVR     = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1alpha1", Resource: "pushsecrets"}
 )
+
+const pushSecretGroupVersion = "external-secrets.io/v1alpha1"
 
 type Collector struct {
 	clients    Clients
@@ -65,11 +71,15 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		snapshot.Collection.State = "degraded"
 	} else {
 		snapshot.ESO = model.ESOCapability{
-			State:               "supported",
-			GroupVersion:        esoGroupVersion,
-			ExternalSecrets:     hasAPIResource(apiResources.APIResources, "externalsecrets"),
-			SecretStores:        hasAPIResource(apiResources.APIResources, "secretstores"),
-			ClusterSecretStores: hasAPIResource(apiResources.APIResources, "clustersecretstores"),
+			State:                  "supported",
+			GroupVersion:           esoGroupVersion,
+			ExternalSecrets:        hasAPIResource(apiResources.APIResources, "externalsecrets"),
+			SecretStores:           hasAPIResource(apiResources.APIResources, "secretstores"),
+			ClusterSecretStores:    hasAPIResource(apiResources.APIResources, "clustersecretstores"),
+			ClusterExternalSecrets: hasAPIResource(apiResources.APIResources, "clusterexternalsecrets"),
+		}
+		if pushResources, err := c.clients.Discovery.ServerResourcesForGroupVersion(pushSecretGroupVersion); err == nil {
+			snapshot.ESO.PushSecrets = hasAPIResource(pushResources.APIResources, "pushsecrets")
 		}
 		if !snapshot.ESO.ExternalSecrets || !snapshot.ESO.SecretStores || !snapshot.ESO.ClusterSecretStores {
 			snapshot.ESO.State = "partial"
@@ -100,6 +110,16 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 			}
 		}
 
+		if snapshot.ESO.PushSecrets {
+			items, err := c.clients.Dynamic.Resource(pushSecretsGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+			if err != nil {
+				return model.Snapshot{}, collectionError("pushsecrets", namespace, err)
+			}
+			for i := range items.Items {
+				snapshot.PushSecrets = append(snapshot.PushSecrets, pushSecretFrom(items.Items[i].Object))
+			}
+		}
+
 		workloads, err := c.collectWorkloads(ctx, namespace)
 		if err != nil {
 			return model.Snapshot{}, err
@@ -114,6 +134,16 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		}
 		for i := range items.Items {
 			snapshot.Stores = append(snapshot.Stores, storeFrom("ClusterSecretStore", "", items.Items[i].Object))
+		}
+	}
+
+	if snapshot.ESO.ClusterExternalSecrets {
+		items, err := c.clients.Dynamic.Resource(clusterESGVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return model.Snapshot{}, collectionError("clusterexternalsecrets", "", err)
+		}
+		for i := range items.Items {
+			snapshot.ClusterExternalSecrets = append(snapshot.ClusterExternalSecrets, clusterExternalSecretFrom(items.Items[i].Object))
 		}
 	}
 
@@ -144,6 +174,13 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 
 	snapshot.Dependencies = dependency.Build(snapshot.ExternalSecrets, snapshot.Workloads)
 	snapshot.Findings = analyzer.Analyze(snapshot.ExternalSecrets, snapshot.Stores, snapshot.Workloads, snapshot.Dependencies, snapshot.CollectedAt)
+	snapshot.Credentials = analyzer.Credentials(analyzer.Inventory{
+		ExternalSecrets:        snapshot.ExternalSecrets,
+		Stores:                 snapshot.Stores,
+		Workloads:              snapshot.Workloads,
+		ClusterExternalSecrets: snapshot.ClusterExternalSecrets,
+		PushSecrets:            snapshot.PushSecrets,
+	})
 	return snapshot, nil
 }
 
@@ -151,12 +188,15 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	var result []model.Workload
 	ownerUIDToIndex := make(map[types.UID]int)
 	secondaryOwner := make(map[types.UID]types.UID)
-	register := func(kind, name string, uid types.UID, spec appworkloads.PodSpec) {
-		workload := appworkloads.Extract(kind, namespace, name, string(uid), spec)
+	register := func(kind string, meta metav1.ObjectMeta, template corev1.PodTemplateSpec, rolloutComplete bool) int {
+		workload := appworkloads.Extract(kind, namespace, meta.Name, string(meta.UID), template.Spec)
+		appworkloads.ApplyAnnotations(&workload, meta.Annotations, template.Annotations)
+		workload.RolloutComplete = rolloutComplete
 		result = append(result, workload)
-		if uid != "" {
-			ownerUIDToIndex[uid] = len(result) - 1
+		if meta.UID != "" {
+			ownerUIDToIndex[meta.UID] = len(result) - 1
 		}
+		return len(result) - 1
 	}
 
 	deployments, err := c.clients.Kubernetes.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
@@ -165,7 +205,7 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range deployments.Items {
 		item := &deployments.Items[i]
-		register("Deployment", item.Name, item.UID, item.Spec.Template.Spec)
+		register("Deployment", item.ObjectMeta, item.Spec.Template, deploymentRolledOut(item))
 	}
 	statefulSets, err := c.clients.Kubernetes.AppsV1().StatefulSets(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -173,7 +213,7 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range statefulSets.Items {
 		item := &statefulSets.Items[i]
-		register("StatefulSet", item.Name, item.UID, item.Spec.Template.Spec)
+		register("StatefulSet", item.ObjectMeta, item.Spec.Template, statefulSetRolledOut(item))
 	}
 	daemonSets, err := c.clients.Kubernetes.AppsV1().DaemonSets(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -181,7 +221,7 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range daemonSets.Items {
 		item := &daemonSets.Items[i]
-		register("DaemonSet", item.Name, item.UID, item.Spec.Template.Spec)
+		register("DaemonSet", item.ObjectMeta, item.Spec.Template, daemonSetRolledOut(item))
 	}
 	replicaSets, err := c.clients.Kubernetes.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -202,10 +242,12 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range jobs.Items {
 		item := &jobs.Items[i]
-		register("Job", item.Name, item.UID, item.Spec.Template.Spec)
+		index := register("Job", item.ObjectMeta, item.Spec.Template, false)
+		result[index].Running = item.Status.Active > 0
 		for _, owner := range item.OwnerReferences {
 			if owner.Kind == "CronJob" {
 				secondaryOwner[item.UID] = owner.UID
+				result[index].ParentKind = "CronJob"
 				break
 			}
 		}
@@ -216,7 +258,7 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range cronJobs.Items {
 		item := &cronJobs.Items[i]
-		register("CronJob", item.Name, item.UID, item.Spec.JobTemplate.Spec.Template.Spec)
+		register("CronJob", item.ObjectMeta, corev1.PodTemplateSpec{ObjectMeta: item.Spec.JobTemplate.Spec.Template.ObjectMeta, Spec: item.Spec.JobTemplate.Spec.Template.Spec}, false)
 	}
 
 	pods, err := c.clients.Kubernetes.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
@@ -225,26 +267,77 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
+		if len(pod.OwnerReferences) == 0 {
+			// A bare Pod has no controller to restart, so it is its own workload.
+			index := register("Pod", pod.ObjectMeta, corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}, false)
+			result[index].Running = pod.Status.Phase == corev1.PodRunning || pod.Status.Phase == corev1.PodPending
+		}
 		if pod.Status.StartTime == nil {
 			continue
 		}
-		ownerUIDs := make(map[types.UID]struct{})
+		ownerUIDs := map[types.UID]struct{}{pod.UID: {}}
 		for _, owner := range pod.OwnerReferences {
 			ownerUIDs[owner.UID] = struct{}{}
 			if parentUID := secondaryOwner[owner.UID]; parentUID != "" {
 				ownerUIDs[parentUID] = struct{}{}
 			}
 		}
+		start := pod.Status.StartTime.UTC()
+		ready := podReady(pod)
 		for uid := range ownerUIDs {
-			if index, ok := ownerUIDToIndex[uid]; ok {
-				start := pod.Status.StartTime.UTC()
-				if result[index].LastObservedPodStart == nil || start.After(*result[index].LastObservedPodStart) {
-					result[index].LastObservedPodStart = &start
-				}
+			index, ok := ownerUIDToIndex[uid]
+			if !ok {
+				continue
+			}
+			if result[index].LastObservedPodStart == nil || start.After(*result[index].LastObservedPodStart) {
+				result[index].LastObservedPodStart = &start
+			}
+			if ready && (result[index].OldestReadyPodStart == nil || start.Before(*result[index].OldestReadyPodStart)) {
+				oldest := start
+				result[index].OldestReadyPodStart = &oldest
 			}
 		}
 	}
 	return result, nil
+}
+
+func podReady(pod *corev1.Pod) bool {
+	if pod.DeletionTimestamp != nil {
+		return false
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+func deploymentRolledOut(item *appsv1.Deployment) bool {
+	replicas := int32(1)
+	if item.Spec.Replicas != nil {
+		replicas = *item.Spec.Replicas
+	}
+	status := item.Status
+	return status.ObservedGeneration >= item.Generation &&
+		status.UpdatedReplicas == replicas && status.Replicas == replicas && status.AvailableReplicas == replicas
+}
+
+func statefulSetRolledOut(item *appsv1.StatefulSet) bool {
+	replicas := int32(1)
+	if item.Spec.Replicas != nil {
+		replicas = *item.Spec.Replicas
+	}
+	status := item.Status
+	return status.ObservedGeneration >= item.Generation &&
+		status.UpdatedReplicas == replicas && status.Replicas == replicas && status.AvailableReplicas == replicas &&
+		(status.UpdateRevision == "" || status.CurrentRevision == status.UpdateRevision)
+}
+
+func daemonSetRolledOut(item *appsv1.DaemonSet) bool {
+	status := item.Status
+	return status.ObservedGeneration >= item.Generation &&
+		status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
 }
 
 func hasAPIResource(resources []metav1.APIResource, wanted string) bool {

@@ -29,6 +29,7 @@ func NewStore() *Store {
 		Dependencies:    []model.Dependency{},
 		Findings:        []model.Finding{},
 		RecentChanges:   []model.RecentChange{},
+		Credentials:     []model.Credential{},
 	}}
 }
 

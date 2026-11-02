@@ -1,7 +1,11 @@
 package workloads
 
 import (
+	"encoding/json"
+	"net/url"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/riseagain-digital/rotaseer/internal/model"
 	corev1 "k8s.io/api/core/v1"
@@ -93,4 +97,73 @@ func Extract(kind, namespace, name, uid string, spec corev1.PodSpec) model.Workl
 		return left.VolumeName < right.VolumeName
 	})
 	return workload
+}
+
+const (
+	reloaderAuto         = "reloader.stakater.com/auto"
+	reloaderSecretAuto   = "secret.reloader.stakater.com/auto"
+	reloaderSecretReload = "secret.reloader.stakater.com/reload"
+	reloaderLastReloaded = "reloader.stakater.com/last-reloaded-from"
+	reloadHintAnnotation = "rotaseer.io/reload"
+	verifyAnnotation     = "rotaseer.io/verify"
+)
+
+// ApplyAnnotations reads reload and verify hints from the workload and its pod template.
+func ApplyAnnotations(workload *model.Workload, objectAnnotations, templateAnnotations map[string]string) {
+	lookup := func(key string) string {
+		if value, ok := objectAnnotations[key]; ok {
+			return value
+		}
+		return templateAnnotations[key]
+	}
+	workload.ReloaderAuto = strings.EqualFold(lookup(reloaderAuto), "true") || strings.EqualFold(lookup(reloaderSecretAuto), "true")
+	for _, name := range strings.Split(lookup(reloaderSecretReload), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			workload.ReloaderSecrets = append(workload.ReloaderSecrets, name)
+		}
+	}
+	switch hint := strings.ToLower(strings.TrimSpace(lookup(reloadHintAnnotation))); hint {
+	case "hot", "restart":
+		workload.ReloadHint = hint
+	}
+	workload.VerifyURL = verifyURL(lookup(verifyAnnotation))
+	workload.LastReloadedAt = lastReloadedAt(templateAnnotations[reloaderLastReloaded])
+}
+
+func verifyURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 200 {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+		return ""
+	}
+	return parsed.String()
+}
+
+// lastReloadedAt reads only the timestamp from the Reloader annotation. The hash it carries is ignored.
+func lastReloadedAt(raw string) *time.Time {
+	if raw == "" {
+		return nil
+	}
+	var value struct {
+		ObservedAt json.RawMessage `json:"observedAt"`
+	}
+	if err := json.Unmarshal([]byte(raw), &value); err != nil || len(value.ObservedAt) == 0 {
+		return nil
+	}
+	var seconds int64
+	if err := json.Unmarshal(value.ObservedAt, &seconds); err == nil && seconds > 0 {
+		at := time.Unix(seconds, 0).UTC()
+		return &at
+	}
+	var text string
+	if err := json.Unmarshal(value.ObservedAt, &text); err == nil {
+		if at, err := time.Parse(time.RFC3339, text); err == nil {
+			at = at.UTC()
+			return &at
+		}
+	}
+	return nil
 }

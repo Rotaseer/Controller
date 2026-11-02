@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/riseagain-digital/rotaseer/internal/analyzer"
 	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
@@ -71,6 +73,13 @@ func TestListFiltersAreBoundedAndValidated(t *testing.T) {
 		"/api/v1/workloads?search=" + strings.Repeat("x", 101),
 		"/api/v1/findings?limit=201",
 		"/api/v1/workloads?offset=-1",
+		"/api/v1/credentials?verdict=MAYBE",
+		"/api/v1/credentials?namespace=Bad_NS",
+		"/api/v1/credentials?limit=0",
+		"/api/v1/externalsecrets?verdict=SAFE",
+		"/api/v1/credentials?severity=high",
+		"/api/v1/credentials/NOT-AN-ID",
+		"/api/v1/credentials/short/plan",
 	} {
 		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
@@ -120,5 +129,98 @@ func TestDashboardServesAssetsAndFallsBackForClientRoutes(t *testing.T) {
 	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/", nil))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("dashboard should be GET/HEAD only, got %d", post.Code)
+	}
+}
+
+func credentialSnapshot() model.Snapshot {
+	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	credentials := analyzer.Credentials(analyzer.Inventory{
+		Stores: []model.Store{{Kind: "ClusterSecretStore", Name: "aws-prod", SyncState: "healthy", Provider: "aws-secretsmanager", Region: "eu-west-1"}},
+		ExternalSecrets: []model.ExternalSecret{
+			{Namespace: "checkout", Name: "orders-db", TargetSecret: "orders-db", SyncState: "healthy",
+				StoreReference: model.StoreReference{Kind: "ClusterSecretStore", Name: "aws-prod"},
+				RemoteRefs:     []model.RemoteRef{{Source: "data", Key: "prod/orders-db"}}},
+			{Namespace: "billing", Name: "orders-db", TargetSecret: "orders-db", SyncState: "healthy", RefreshPolicy: "CreatedOnce",
+				StoreReference: model.StoreReference{Kind: "ClusterSecretStore", Name: "aws-prod"},
+				RemoteRefs:     []model.RemoteRef{{Source: "data", Key: "prod/billing-api"}}},
+		},
+		Workloads: []model.Workload{{Kind: "Deployment", Namespace: "checkout", Name: "checkout-api",
+			SecretReferences: []model.SecretReference{{SecretName: "orders-db", Mechanism: "environment"}}}},
+	})
+	return model.Snapshot{CollectedAt: now, Credentials: credentials}
+}
+
+func TestCredentialRoutes(t *testing.T) {
+	snapshot := credentialSnapshot()
+	handler := NewServer(staticReader{snapshot: snapshot}).Handler()
+	get := func(path string) (int, map[string]interface{}) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		var body map[string]interface{}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatalf("invalid JSON from %s: %v", path, err)
+		}
+		return response.Code, body
+	}
+
+	code, list := get("/api/v1/credentials")
+	items, _ := list["items"].([]interface{})
+	if code != http.StatusOK || len(items) != 2 || list["total"].(float64) != 2 {
+		t.Fatalf("unexpected list: %d %v", code, list)
+	}
+	first := items[0].(map[string]interface{})
+	if first["displayName"] != "prod/billing-api" || first["verdict"] != "BLOCKED" {
+		t.Fatalf("the worst verdict must come first: %v", first)
+	}
+
+	for path, want := range map[string]int{
+		"/api/v1/credentials?verdict=needs_steps":         1,
+		"/api/v1/credentials?namespace=checkout":          1,
+		"/api/v1/credentials?search=checkout-api":         1,
+		"/api/v1/credentials?search=nothing-matches-this": 0,
+		"/api/v1/credentials?limit=1&offset=1":            1,
+	} {
+		code, body := get(path)
+		if code != http.StatusOK || int(body["count"].(float64)) != want {
+			t.Errorf("%s: got %d items (status %d), want %d", path, int(body["count"].(float64)), code, want)
+		}
+	}
+
+	var orders model.Credential
+	for _, credential := range snapshot.Credentials {
+		if credential.DisplayName == "prod/orders-db" {
+			orders = credential
+		}
+	}
+	code, detail := get("/api/v1/credentials/" + orders.ID)
+	credential, _ := detail["credential"].(map[string]interface{})
+	if code != http.StatusOK || credential["id"] != orders.ID || len(credential["bindings"].([]interface{})) != 1 {
+		t.Fatalf("unexpected detail: %d %v", code, detail)
+	}
+	code, plan := get("/api/v1/credentials/" + orders.ID + "/plan")
+	if code != http.StatusOK || plan["credentialId"] != orders.ID || plan["plan"].(map[string]interface{})["verdict"] != "NEEDS_STEPS" {
+		t.Fatalf("unexpected plan: %d %v", code, plan)
+	}
+	if code, _ := get("/api/v1/credentials/aaaaaaaaaaaaaaaa"); code != http.StatusNotFound {
+		t.Fatalf("unknown id must return 404, got %d", code)
+	}
+}
+
+func TestSettingsReportsMissingCapabilities(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewServer(staticReader{snapshot: model.Snapshot{}}).Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+	var body struct {
+		AWS          struct{ Connected bool }              `json:"aws"`
+		EventsWatch  struct{ Enabled bool }                `json:"eventsWatch"`
+		Verification struct{ Enabled bool }                `json:"verification"`
+		Persistence  struct{ Mode, Path string }           `json:"persistence"`
+		Permissions  struct{ SecretObjectsRequested bool } `json:"permissions"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AWS.Connected || body.EventsWatch.Enabled || body.Verification.Enabled || body.Persistence.Mode != "memory" || body.Permissions.SecretObjectsRequested {
+		t.Fatalf("settings must report what is not built: %s", response.Body.String())
 	}
 }

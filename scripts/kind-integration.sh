@@ -59,6 +59,15 @@ curl --silent --fail "http://127.0.0.1:$PORT/api/v1/findings" >/tmp/crr-findings
 jq -e '.items | any(.resourceName == "demo-api" and (.title | contains("subPath")))' /tmp/crr-findings.json >/dev/null
 jq -e '.items | any(.resourceName == "demo-api" and (.title | contains("without a discovered ExternalSecret")))' /tmp/crr-findings.json >/dev/null
 jq -e '.items | any(.resourceName == "demo-failing-credentials" and .title == "ExternalSecret synchronization failed")' /tmp/crr-findings.json >/dev/null
+curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials?namespace=demo" >/tmp/crr-credentials.json
+CREDENTIAL_ID="$(jq -r '.items[] | select(.displayName == "/demo/database-password" and .key.storeRef == "SecretStore/demo/demo-fake-provider") | .id' /tmp/crr-credentials.json)"
+[[ -n "$CREDENTIAL_ID" ]] || { echo "The demo credential is missing from /api/v1/credentials." >&2; exit 1; }
+jq -e --arg id "$CREDENTIAL_ID" '.items | any(.id == $id and .bindingCount == 1 and .consumerCount == 1)' /tmp/crr-credentials.json >/dev/null
+curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials/$CREDENTIAL_ID/plan" >/tmp/crr-plan.json
+# The sample pins remoteRef.version, so the plan must block and still list the restart of demo-api.
+jq -e --arg id "$CREDENTIAL_ID" '.credentialId == $id and .plan.verdict == "BLOCKED"' /tmp/crr-plan.json >/dev/null
+jq -e 'any(.plan.reasons[]; contains("pinned to version v1"))' /tmp/crr-plan.json >/dev/null
+jq -e 'any(.plan.steps[]; .kind == "restart" and .target.name == "demo-api")' /tmp/crr-plan.json >/dev/null
 if grep -E 'safe-local-demo-value|another-safe-local-demo-value' /tmp/crr-*.json; then
   echo "The API returned a fake provider value." >&2
   exit 1
