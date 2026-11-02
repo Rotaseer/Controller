@@ -50,9 +50,9 @@ jq -e '.status == "healthy"' /tmp/crr-health.json >/dev/null
 curl --silent --fail "http://127.0.0.1:$PORT/api/v1/externalsecrets" >/tmp/crr-externalsecrets.json
 jq -e '.items | any(.namespace == "demo" and .name == "demo-database-credentials" and .targetSecret == "demo-database-credentials")' /tmp/crr-externalsecrets.json >/dev/null
 curl --silent --fail "http://127.0.0.1:$PORT/api/v1/dependencies/demo/demo-database-credentials" >/tmp/crr-dependencies.json
-jq -e '.items | any(.workloads[]; .name == "demo-api" and .namespace == "demo")' /tmp/crr-dependencies.json >/dev/null
+jq -e 'any(.items[].workloads[]; .name == "demo-api" and .namespace == "demo")' /tmp/crr-dependencies.json >/dev/null
 curl --silent --fail "http://127.0.0.1:$PORT/api/v1/dependencies/demo/demo-service-credentials" >/tmp/crr-multiple-dependencies.json
-jq -e '.items | any(.workloads[]; .name == "demo-api" and .namespace == "demo")' /tmp/crr-multiple-dependencies.json >/dev/null
+jq -e 'any(.items[].workloads[]; .name == "demo-api" and .namespace == "demo")' /tmp/crr-multiple-dependencies.json >/dev/null
 curl --silent --fail "http://127.0.0.1:$PORT/api/v1/dependencies/demo-other/demo-database-credentials" >/tmp/crr-other-dependencies.json
 jq -e '.items | any(.workloads | length == 0)' /tmp/crr-other-dependencies.json >/dev/null
 curl --silent --fail "http://127.0.0.1:$PORT/api/v1/findings" >/tmp/crr-findings.json
