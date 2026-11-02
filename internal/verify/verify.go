@@ -16,6 +16,12 @@ import (
 const (
 	DefaultPropagation = 2 * time.Minute
 	DefaultSoak        = 24 * time.Hour
+	// RotationWindow is the smallest window that groups Updated events into one rotation.
+	RotationWindow = 30 * time.Minute
+	// rotationMargin covers reconcile jitter on top of the refresh interval.
+	rotationMargin = 15 * time.Minute
+	// defaultRefresh is the ESO default refresh interval.
+	defaultRefresh = time.Hour
 )
 
 // Observation is what the cluster showed for one workload after the rotation.
@@ -97,10 +103,70 @@ func Evaluate(in Input) model.Rotation {
 		rotation.Consumers = append(rotation.Consumers, grade(in, consumer, synced))
 	}
 
+	if in.NewVersion == "" {
+		notes = append(notes, "The provider version is unknown without AWS metadata. T0 is the earliest ESO Updated event of this rotation.")
+	}
 	rotation.Retire = retire(in, rotation, notes)
 	rotation.State = state(rotation, pendingSync)
 	rotation.Summary = summary(in.Credential, rotation, updatedCount)
 	return rotation
+}
+
+// DetectT0 finds the latest rotation of a credential from the ESO Updated events of its bindings.
+// The rotation is the group of latest Updated events that fall within the rotation window of the newest one.
+// Each ExternalSecret refreshes on its own schedule, so the window is the largest refresh interval
+// plus a margin, and never less than RotationWindow.
+// T0 is the earliest event in that group. It returns false when no binding has an Updated event.
+func DetectT0(credential model.Credential, updated map[model.ObjectRef]time.Time) (time.Time, bool) {
+	var times []time.Time
+	for _, binding := range credential.Bindings {
+		if at, ok := updated[binding.ExternalSecret]; ok {
+			times = append(times, at)
+		}
+	}
+	if len(times) == 0 {
+		return time.Time{}, false
+	}
+	newest := times[0]
+	for _, at := range times {
+		if at.After(newest) {
+			newest = at
+		}
+	}
+	window := rotationWindow(credential.Bindings)
+	t0 := newest
+	for _, at := range times {
+		if !at.Before(newest.Add(-window)) && at.Before(t0) {
+			t0 = at
+		}
+	}
+	return t0, true
+}
+
+func rotationWindow(bindings []model.Binding) time.Duration {
+	longest := time.Duration(0)
+	for _, binding := range bindings {
+		interval, err := time.ParseDuration(binding.RefreshInterval)
+		if err != nil || interval <= 0 {
+			interval = defaultRefresh
+		}
+		if interval > longest {
+			longest = interval
+		}
+	}
+	return max(longest+rotationMargin, RotationWindow)
+}
+
+// Live grades the latest rotation of a credential from cluster signals only.
+// Without provider metadata the versions stay empty and T0 comes from DetectT0.
+// It returns nil when no rotation was seen.
+func Live(credential model.Credential, updated map[model.ObjectRef]time.Time, consumers map[model.ObjectRef]Observation, soak time.Duration, now time.Time) *model.Rotation {
+	t0, ok := DetectT0(credential, updated)
+	if !ok {
+		return nil
+	}
+	rotation := Evaluate(Input{Credential: credential, T0: t0, Updated: updated, Consumers: consumers, Soak: soak, Now: now})
+	return &rotation
 }
 
 type workload struct {
@@ -315,21 +381,21 @@ func summary(credential model.Credential, rotation model.Rotation, updated int) 
 		}
 		grades = append(grades, consumer.Grade)
 	}
-	text := fmt.Sprintf("Credential %s rotated. %d %s updated. %d of %d workloads adopted",
-		credential.DisplayName, updated, plural(updated, "ExternalSecret", "ExternalSecrets"), adopted, len(rotation.Consumers))
+	text := fmt.Sprintf("Rotation of %s started at %s. %d of %d ExternalSecrets updated. %d of %d workloads adopted",
+		credential.DisplayName, stamp(rotation.T0), updated, len(rotation.Bindings), adopted, len(rotation.Consumers))
 	sort.Strings(grades)
 	if len(grades) > 0 {
 		text += " (" + strings.Join(grades, ", ") + ")"
 	}
 	text += "."
-	old := "Old version"
+	old := "the old version"
 	if credential.Key.Provider == "aws-secretsmanager" {
-		old = "AWSPREVIOUS"
+		old = "the old version (AWSPREVIOUS)"
 	}
 	if rotation.Retire.Recommended {
-		return text + " " + old + " retire recommended."
+		return text + " Retiring " + old + " is recommended."
 	}
-	return text + " " + old + " retire not recommended yet."
+	return text + " Retiring " + old + " is not recommended yet."
 }
 
 func rotationID(in Input) string {
@@ -371,11 +437,4 @@ func humanDuration(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dm", minutes)
 	}
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }

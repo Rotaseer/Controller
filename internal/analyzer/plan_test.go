@@ -252,7 +252,8 @@ func TestPlanWorstVerdictWinsAndStepsAreOrdered(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	restart := credential.Plan.Steps[4]
-	if restart.Target.Name != "checkout-api" || !restart.Automatic || !strings.Contains(restart.Reason, "Reloader") {
+	if restart.Target.Name != "checkout-api" || !restart.Automatic ||
+		restart.Reason != "If Reloader runs in this cluster it restarts this workload after the Secret changes. Verification confirms it." {
 		t.Fatalf("Reloader restart must be marked automatic: %#v", restart)
 	}
 	if credential.Plan.Steps[3].Command != "kubectl rollout restart deployment/invoice-worker -n billing" {
@@ -315,5 +316,73 @@ func TestCredentialsGroupAcrossNamespacesByStoreAndKey(t *testing.T) {
 	}
 	if len(first.Consumers) != 1 || first.Consumers[0].Workload.Name != "api" || first.Consumers[0].Mode != "env" {
 		t.Fatalf("Jobs owned by a CronJob must not be separate consumers: %#v", first.Consumers)
+	}
+}
+
+func TestClusterExternalSecretChildrenShareOneForceSync(t *testing.T) {
+	credential := onlyCredential(t, Inventory{
+		Stores: []model.Store{testStore()},
+		ExternalSecrets: []model.ExternalSecret{
+			testES("billing", "orders-db", testRef("prod/orders-db")),
+			testES("checkout", "orders-db", testRef("prod/orders-db")),
+			testES("legacy", "orders-db-copy", testRef("prod/orders-db")),
+		},
+		ClusterExternalSecrets: []model.ClusterExternalSecret{{Name: "orders-db", ExternalSecretName: "orders-db", ProvisionedNamespaces: []string{"billing", "checkout"}}},
+	})
+	var syncs []model.PlanStep
+	for _, step := range credential.Plan.Steps {
+		if step.Kind == "force_sync" {
+			syncs = append(syncs, step)
+		}
+	}
+	if len(syncs) != 2 {
+		t.Fatalf("want one parent step and one child step, got %#v", syncs)
+	}
+	parent, child := syncs[0], syncs[1]
+	if parent.Target != (model.ObjectRef{Kind: "ClusterExternalSecret", Name: "orders-db"}) {
+		t.Fatalf("parent step targets %#v", parent.Target)
+	}
+	want := `kubectl patch clusterexternalsecret orders-db --type merge \
+  -p '{"spec":{"externalSecretMetadata":{"annotations":{"force-sync":"'$(date +%s)'"}}}}'`
+	if parent.Command != want {
+		t.Fatalf("parent command = %s", parent.Command)
+	}
+	if !strings.Contains(parent.Reason, "owns billing/orders-db and checkout/orders-db.") || !strings.Contains(parent.Reason, "removes an annotation set on a child") {
+		t.Fatalf("parent reason does not explain the race: %s", parent.Reason)
+	}
+	if child.Target.Namespace != "legacy" || child.Command != "kubectl annotate externalsecret orders-db-copy force-sync=$(date +%s) --overwrite -n legacy" {
+		t.Fatalf("an ExternalSecret without a parent keeps its own annotate step: %#v", child)
+	}
+}
+
+func TestCreatedOnceChildIsFixedOnTheParent(t *testing.T) {
+	billing := testES("billing", "orders-db", testRef("prod/orders-db"))
+	billing.RefreshPolicy = "CreatedOnce"
+	checkout := testES("checkout", "orders-db", testRef("prod/orders-db"))
+	checkout.RefreshPolicy = "CreatedOnce"
+	credential := onlyCredential(t, Inventory{
+		Stores:                 []model.Store{testStore()},
+		ExternalSecrets:        []model.ExternalSecret{billing, checkout},
+		ClusterExternalSecrets: []model.ClusterExternalSecret{{Name: "orders-db", ExternalSecretName: "orders-db", ProvisionedNamespaces: []string{"billing", "checkout"}}},
+	})
+	if credential.Plan.Verdict != VerdictBlocked {
+		t.Fatalf("verdict = %s", credential.Plan.Verdict)
+	}
+	var fixes []model.PlanStep
+	for _, step := range credential.Plan.Steps {
+		if step.Kind == "fix" {
+			fixes = append(fixes, step)
+		}
+	}
+	if len(fixes) != 1 {
+		t.Fatalf("want one fix on the parent, got %#v", fixes)
+	}
+	want := `kubectl patch clusterexternalsecret orders-db --type merge \
+  -p '{"spec":{"externalSecretSpec":{"refreshPolicy":"Periodic","refreshInterval":"1h"}}}'`
+	if fixes[0].Target != (model.ObjectRef{Kind: "ClusterExternalSecret", Name: "orders-db"}) || fixes[0].Command != want {
+		t.Fatalf("unexpected fix: %#v", fixes[0])
+	}
+	if !strings.Contains(fixes[0].Reason, "owns billing/orders-db and checkout/orders-db") || !strings.Contains(fixes[0].Reason, "in Git") {
+		t.Fatalf("reason must name the children and Git: %s", fixes[0].Reason)
 	}
 }

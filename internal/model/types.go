@@ -16,7 +16,16 @@ type Snapshot struct {
 	ClusterExternalSecrets []ClusterExternalSecret `json:"-"`
 	PushSecrets            []PushSecret            `json:"-"`
 	Credentials            []Credential            `json:"credentials"`
-	UID                    string                  `json:"-"`
+	// Events says how ESO Updated events are seen. Rotations holds the live rotation per credential id.
+	Events    EventsStatus        `json:"events"`
+	Rotations map[string]Rotation `json:"-"`
+	UID       string              `json:"-"`
+}
+
+// EventsStatus reports how Rotaseer reads ESO Updated events.
+type EventsStatus struct {
+	State   string `json:"state"`   // watching | polling | unavailable | off
+	Tracked int    `json:"tracked"` // ExternalSecrets with a known Updated time
 }
 
 type CollectionStatus struct {

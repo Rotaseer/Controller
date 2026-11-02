@@ -11,6 +11,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
+  # ESO Updated events prove when a Secret changed. They expire, so they are watched.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
     verbs: ["list"]

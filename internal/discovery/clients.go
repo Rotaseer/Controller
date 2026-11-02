@@ -17,32 +17,39 @@ type Clients struct {
 	Kubernetes kubernetes.Interface
 	Dynamic    dynamic.Interface
 	Discovery  discovery.DiscoveryInterface
+	// Watch has no request timeout, so long watch streams are not cut.
+	Watch kubernetes.Interface
 }
 
-func NewClients(kubeconfigPath string) (Clients, error) {
-	var cfg *rest.Config
-	var err error
-	switch {
-	case kubeconfigPath != "":
-		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfigPath)
-	case os.Getenv("KUBERNETES_SERVICE_HOST") != "":
-		cfg, err = rest.InClusterConfig()
-	default:
-		cfg, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-			&clientcmd.ClientConfigLoadingRules{},
-			&clientcmd.ConfigOverrides{},
-		).ClientConfig()
+// RestConfig picks the cluster: the kubeconfig and context when given, the in-cluster
+// config inside a pod, and the default kubeconfig otherwise.
+func RestConfig(kubeconfigPath, kubeContext string) (*rest.Config, error) {
+	if kubeconfigPath == "" && kubeContext == "" && os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return rest.InClusterConfig()
 	}
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if kubeconfigPath != "" {
+		rules.ExplicitPath = kubeconfigPath
+	}
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+}
+
+func NewClients(kubeconfigPath, kubeContext string) (Clients, error) {
+	cfg, err := RestConfig(kubeconfigPath, kubeContext)
 	if err != nil {
 		return Clients{}, fmt.Errorf("client configuration unavailable: %w", err)
 	}
 	if cfg == nil {
 		return Clients{}, errors.New("client configuration unavailable")
 	}
-	cfg.Timeout = 10 * time.Second
 	cfg.QPS = 20
 	cfg.Burst = 40
 	cfg.UserAgent = "rotaseer"
+	watchClient, err := kubernetes.NewForConfig(rest.CopyConfig(cfg))
+	if err != nil {
+		return Clients{}, fmt.Errorf("kubernetes watch client unavailable: %w", err)
+	}
+	cfg.Timeout = 10 * time.Second
 
 	kubeClient, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
@@ -56,7 +63,7 @@ func NewClients(kubeconfigPath string) (Clients, error) {
 	if err != nil {
 		return Clients{}, fmt.Errorf("api discovery client unavailable: %w", err)
 	}
-	return Clients{Kubernetes: kubeClient, Dynamic: dynamicClient, Discovery: discoveryClient}, nil
+	return Clients{Kubernetes: kubeClient, Dynamic: dynamicClient, Discovery: discoveryClient, Watch: watchClient}, nil
 }
 
 type CollectionError struct {

@@ -158,26 +158,21 @@ func (p *planner) bindingRules(binding model.Binding) {
 		// R2
 		p.raise(VerdictBlocked, es.Namespace+"/"+es.Name+" never syncs again after creation.")
 		p.unbounded = "Unbounded. An ExternalSecret never refreshes on its own."
-		p.fixes = append(p.fixes, model.PlanStep{
-			Kind:    "fix",
-			Target:  es,
-			Command: fmt.Sprintf(`kubectl patch externalsecret %s -n %s --type merge -p '{"spec":{"refreshPolicy":"Periodic","refreshInterval":"1h"}}'`, es.Name, es.Namespace),
-			Reason:  "It never re-syncs, so the new value never arrives. Change the refresh policy in Git, or recreate the ExternalSecret.",
-		})
+		p.addRefreshFix(binding)
 	case strings.EqualFold(binding.RefreshPolicy, "OnChange"):
 		// R7
 		p.raise(VerdictNeedsSteps, "OnChange ExternalSecrets do not refresh when the remote value changes, so a force-sync is required.")
 		if p.unbounded == "" {
 			p.unbounded = "Unbounded until force-sync. OnChange does not react to remote changes."
 		}
-		p.syncs = append(p.syncs, forceSync(es, "OnChange only syncs when the ExternalSecret changes. The annotation triggers that."))
+		p.addSync(binding, "OnChange only syncs when the ExternalSecret changes. The annotation triggers that.")
 	default:
 		// R6
 		p.raise(VerdictNeedsSteps, "Periodic ExternalSecrets wait up to their refresh interval. Force-sync to update the Secret now.")
 		if intervalErr == nil && interval > p.stale {
 			p.stale = interval
 		}
-		p.syncs = append(p.syncs, forceSync(es, "Without it the Secret keeps the old value for up to "+binding.RefreshInterval+"."))
+		p.addSync(binding, "Without it the Secret keeps the old value for up to "+binding.RefreshInterval+".")
 	}
 
 	if pin := binding.VersionPin; pin != "" && !(strings.HasPrefix(p.credential.Key.Provider, "aws-") && pin == "AWSCURRENT") {
@@ -269,7 +264,7 @@ func (p *planner) consumerRules(w workloadView) {
 		}
 		if w.hint == "reloader" {
 			step.Automatic = true
-			step.Reason = "Reloader restarts it after the Secret changes. Automatic, verify only."
+			step.Reason = "If Reloader runs in this cluster it restarts this workload after the Secret changes. Verification confirms it."
 		}
 		p.restarts = append(p.restarts, step)
 	} else if w.modes["volume"] {
@@ -310,6 +305,75 @@ func restartReason(w workloadView) string {
 	}
 }
 
+// addSync adds a force-sync for one binding. ExternalSecrets created by the same
+// ClusterExternalSecret share one step on the parent, because the parent removes
+// annotations set on its children.
+func (p *planner) addSync(binding model.Binding, reason string) {
+	parent := binding.Parent
+	if parent == nil || parent.Kind != "ClusterExternalSecret" {
+		p.syncs = append(p.syncs, forceSync(binding.ExternalSecret, reason))
+		return
+	}
+	if !p.once("parent-sync/" + parent.Name) {
+		return
+	}
+	p.syncs = append(p.syncs, model.PlanStep{
+		Kind:   "force_sync",
+		Target: *parent,
+		Command: fmt.Sprintf(`kubectl patch clusterexternalsecret %s --type merge \
+  -p '{"spec":{"externalSecretMetadata":{"annotations":{"force-sync":"'$(date +%%s)'"}}}}'`, parent.Name),
+		Reason: fmt.Sprintf("ClusterExternalSecret %s owns %s. It removes an annotation set on a child within seconds, so set it on the parent, which copies it to every child. ",
+			parent.Name, p.children(*parent)) + reason,
+	})
+}
+
+// addRefreshFix turns on periodic refresh. A ClusterExternalSecret resets the spec of
+// the ExternalSecrets it owns, so the patch goes on the parent, once per parent.
+func (p *planner) addRefreshFix(binding model.Binding) {
+	es := binding.ExternalSecret
+	parent := binding.Parent
+	if parent == nil || parent.Kind != "ClusterExternalSecret" {
+		p.fixes = append(p.fixes, model.PlanStep{
+			Kind:   "fix",
+			Target: es,
+			Command: fmt.Sprintf(`kubectl patch externalsecret %s -n %s --type merge \
+  -p '{"spec":{"refreshPolicy":"Periodic","refreshInterval":"1h"}}'`, es.Name, es.Namespace),
+			Reason: "It never re-syncs, so the new value never arrives. Change the refresh policy in Git, or recreate the ExternalSecret.",
+		})
+		return
+	}
+	if !p.once("parent-refresh/" + parent.Name) {
+		return
+	}
+	p.fixes = append(p.fixes, model.PlanStep{
+		Kind:   "fix",
+		Target: *parent,
+		Command: fmt.Sprintf(`kubectl patch clusterexternalsecret %s --type merge \
+  -p '{"spec":{"externalSecretSpec":{"refreshPolicy":"Periodic","refreshInterval":"1h"}}}'`, parent.Name),
+		Reason: fmt.Sprintf("ClusterExternalSecret %s owns %s and resets their spec, so a patch on an ExternalSecret does not stick. Patch the parent, and make the same change in Git.",
+			parent.Name, p.children(*parent)),
+	})
+}
+
+// children lists the ExternalSecrets of this credential that a parent owns.
+func (p *planner) children(parent model.ObjectRef) string {
+	var names []string
+	for _, other := range p.credential.Bindings {
+		if other.Parent != nil && *other.Parent == parent {
+			names = append(names, other.ExternalSecret.Namespace+"/"+other.ExternalSecret.Name)
+		}
+	}
+	return joinAnd(names)
+}
+
+// joinAnd writes a, b and c.
+func joinAnd(values []string) string {
+	if len(values) < 2 {
+		return strings.Join(values, "")
+	}
+	return strings.Join(values[:len(values)-1], ", ") + " and " + values[len(values)-1]
+}
+
 func forceSync(es model.ObjectRef, reason string) model.PlanStep {
 	return model.PlanStep{
 		Kind:    "force_sync",
@@ -330,9 +394,9 @@ func (p *planner) rotateStep() model.PlanStep {
 	case p.credential.Resolution == "unresolved_find":
 		step.Reason = "Find out which keys the selector matches, then rotate each one. Rotaseer never reads or writes values."
 	case key.Provider == "aws-secretsmanager":
-		step.Command = fmt.Sprintf("aws secretsmanager put-secret-value --secret-id %s --secret-string file://new-secret.json --region %s", key.Key, key.Region)
+		step.Command = fmt.Sprintf("aws secretsmanager put-secret-value --secret-id %s \\\n  --secret-string file://new-secret.json \\\n  --region %s", key.Key, key.Region)
 	case key.Provider == "aws-parameterstore":
-		step.Command = fmt.Sprintf("aws ssm put-parameter --name %s --type SecureString --value file://new-value.txt --overwrite --region %s", key.Key, key.Region)
+		step.Command = fmt.Sprintf("aws ssm put-parameter --name %s --type SecureString \\\n  --value file://new-value.txt --overwrite \\\n  --region %s", key.Key, key.Region)
 	case key.Provider == "vault":
 		step.Command = fmt.Sprintf("vault kv put %s @new-secret.json", key.Key)
 	default:
@@ -349,7 +413,7 @@ func (p *planner) retireStep() model.PlanStep {
 		Reason: "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
 	}
 	if key.Provider == "aws-secretsmanager" && p.credential.Resolution == "resolved" {
-		step.Command = fmt.Sprintf("aws secretsmanager update-secret-version-stage --secret-id %s --version-stage AWSPREVIOUS --remove-from-version-id <old-version-id> --region %s", key.Key, key.Region)
+		step.Command = fmt.Sprintf("aws secretsmanager update-secret-version-stage --secret-id %s \\\n  --version-stage AWSPREVIOUS --remove-from-version-id <old-version-id> \\\n  --region %s", key.Key, key.Region)
 	}
 	return step
 }

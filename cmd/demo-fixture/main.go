@@ -143,6 +143,7 @@ func snapshot(credentials []model.Credential) model.Snapshot {
 			State: "supported", GroupVersion: "external-secrets.io/v1", ExternalSecrets: true, SecretStores: true,
 			ClusterSecretStores: true, ClusterExternalSecrets: true, PushSecrets: true,
 		},
+		Events:      model.EventsStatus{State: "watching", Tracked: 3},
 		Credentials: credentials,
 	}
 }
@@ -151,7 +152,7 @@ func snapshot(credentials []model.Credential) model.Snapshot {
 func Build() Fixture {
 	credentials := analyzer.Credentials(Inventory())
 	fixture := Fixture{
-		Credentials: api.SortedSummaries(credentials),
+		Credentials: api.SortedSummaries(credentials, nil),
 		Details:     map[string]model.Credential{},
 		Settings:    api.Settings(snapshot(credentials)),
 	}
@@ -190,7 +191,7 @@ func Build() Fixture {
 	fixture.Story = []StoryStep{
 		{
 			ID: "plan", Title: "Can I rotate now?", At: collectedAt, CredentialID: orders.ID,
-			Summary: "The plan says it needs steps. Force-sync 2 ExternalSecrets, restart invoice-worker, let Reloader restart checkout-api, then verify. " + orders.Plan.MaxStaleWindow + ".",
+			Summary: "The plan says it needs steps. Force-sync the ClusterExternalSecret that owns both ExternalSecrets, restart invoice-worker, check that Reloader restarts checkout-api or restart it yourself, then verify. " + orders.Plan.MaxStaleWindow + ".",
 		},
 		{
 			ID: "execute", Title: "A human rotates the value", At: t0, CredentialID: orders.ID,

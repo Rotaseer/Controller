@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -13,28 +15,56 @@ import (
 type Config struct {
 	ListenAddress   string
 	Kubeconfig      string
+	Context         string
 	WebRoot         string
 	Namespaces      []string
 	RefreshInterval time.Duration
 	LogLevel        slog.Level
 }
 
-func Parse(args []string) (Config, error) {
+// ErrHelp is returned when the user asks for -h or --help.
+var ErrHelp = flag.ErrHelp
+
+type rawFlags struct {
+	namespaces, refresh, logLevel string
+}
+
+func define(cfg *Config, raw *rawFlags) *flag.FlagSet {
 	flags := flag.NewFlagSet("credential-rotation-readiness", flag.ContinueOnError)
-	flags.SetOutput(new(discardWriter))
-	var cfg Config
-	var namespaceList string
-	var refresh string
-	var logLevel string
+	flags.SetOutput(io.Discard)
 	flags.StringVar(&cfg.ListenAddress, "listen", "127.0.0.1:8080", "HTTP listen address")
 	flags.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "kubeconfig path; defaults to in-cluster or the user's kubeconfig")
+	flags.StringVar(&cfg.Context, "context", "", "kubeconfig context to use; defaults to the current context")
 	flags.StringVar(&cfg.WebRoot, "web-root", "", "directory containing the built dashboard; empty disables static files")
-	flags.StringVar(&namespaceList, "namespaces", "default", "comma-separated namespaces to inspect")
-	flags.StringVar(&refresh, "refresh-interval", "30s", "minimum 10s, maximum 1h")
-	flags.StringVar(&logLevel, "log-level", "info", "debug, info, warn, or error")
+	flags.StringVar(&raw.namespaces, "namespaces", "default", "comma-separated namespaces to inspect")
+	flags.StringVar(&raw.refresh, "refresh-interval", "30s", "minimum 10s, maximum 1h")
+	flags.StringVar(&raw.logLevel, "log-level", "info", "debug, info, warn, or error")
+	return flags
+}
+
+// Usage writes the command line help.
+func Usage(w io.Writer) {
+	flags := define(&Config{}, &rawFlags{})
+	fmt.Fprintln(w, "Usage: credential-rotation-readiness [flags]")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Rotaseer reads ESO, workload and event objects in the given namespaces and serves a read-only API.")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Flags:")
+	flags.SetOutput(w)
+	flags.PrintDefaults()
+}
+
+func Parse(args []string) (Config, error) {
+	var cfg Config
+	var raw rawFlags
+	flags := define(&cfg, &raw)
 	if err := flags.Parse(args); err != nil {
-		return Config{}, errors.New("invalid command line")
+		if errors.Is(err, flag.ErrHelp) {
+			return Config{}, ErrHelp
+		}
+		return Config{}, fmt.Errorf("invalid command line: %w", err)
 	}
+	namespaceList, refresh, logLevel := raw.namespaces, raw.refresh, raw.logLevel
 	if flags.NArg() != 0 {
 		return Config{}, errors.New("unexpected positional arguments")
 	}
@@ -87,7 +117,3 @@ func parseNamespaces(value string) []string {
 	}
 	return namespaces
 }
-
-type discardWriter struct{}
-
-func (*discardWriter) Write(p []byte) (int, error) { return len(p), nil }

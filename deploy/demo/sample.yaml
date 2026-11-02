@@ -149,6 +149,7 @@ spec:
                 name: demo-service-credentials
             - secretRef:
                 name: unmanaged-demo-credentials
+                optional: true
           volumeMounts:
             - name: credential-file
               mountPath: /var/run/demo/password

@@ -9,6 +9,7 @@ import (
 	"github.com/riseagain-digital/rotaseer/internal/analyzer"
 	"github.com/riseagain-digital/rotaseer/internal/dependency"
 	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/verify"
 	appworkloads "github.com/riseagain-digital/rotaseer/internal/workloads"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,12 +35,20 @@ type Collector struct {
 	clients    Clients
 	namespaces []string
 	now        func() time.Time
+	events     *EventTracker
+	soak       time.Duration
 }
 
 func NewCollector(clients Clients, namespaces []string) *Collector {
 	copyNamespaces := append([]string(nil), namespaces...)
 	sort.Strings(copyNamespaces)
-	return &Collector{clients: clients, namespaces: copyNamespaces, now: func() time.Time { return time.Now().UTC() }}
+	return &Collector{clients: clients, namespaces: copyNamespaces, now: func() time.Time { return time.Now().UTC() }, soak: verify.DefaultSoak}
+}
+
+// WithEvents turns on live verification from the ESO Updated events the tracker sees.
+func (c *Collector) WithEvents(events *EventTracker) *Collector {
+	c.events = events
+	return c
 }
 
 func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
@@ -59,6 +68,8 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		Dependencies:    []model.Dependency{},
 		Findings:        []model.Finding{},
 		RecentChanges:   []model.RecentChange{},
+		Events:          model.EventsStatus{State: "off"},
+		Rotations:       map[string]model.Rotation{},
 	}
 
 	apiResources, apiErr := c.clients.Discovery.ServerResourcesForGroupVersion(esoGroupVersion)
@@ -181,7 +192,39 @@ func (c *Collector) Collect(ctx context.Context) (model.Snapshot, error) {
 		ClusterExternalSecrets: snapshot.ClusterExternalSecrets,
 		PushSecrets:            snapshot.PushSecrets,
 	})
+	if c.events != nil && snapshot.ESO.ExternalSecrets {
+		c.events.Poll(ctx)
+		snapshot.Events = c.events.Status()
+		c.verifyLive(&snapshot, c.events.Updated())
+	}
 	return snapshot, nil
+}
+
+// verifyLive adds the last Updated time to each binding and grades the latest rotation of each credential.
+// The provider version is unknown without AWS, and app checks are not called, so grades stop at B.
+func (c *Collector) verifyLive(snapshot *model.Snapshot, updated map[model.ObjectRef]time.Time) {
+	observations := make(map[model.ObjectRef]verify.Observation, len(snapshot.Workloads))
+	for _, workload := range snapshot.Workloads {
+		observations[model.ObjectRef{Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name}] = verify.Observation{
+			OldestReadyPodStart: workload.OldestReadyPodStart,
+			NewestPodStart:      workload.LastObservedPodStart,
+			RolloutComplete:     workload.RolloutComplete,
+			LastReloadedAt:      workload.LastReloadedAt,
+			ObservedAt:          snapshot.CollectedAt,
+		}
+	}
+	for i := range snapshot.Credentials {
+		credential := &snapshot.Credentials[i]
+		for j := range credential.Bindings {
+			if at, ok := updated[credential.Bindings[j].ExternalSecret]; ok {
+				at := at
+				credential.Bindings[j].LastUpdatedEvent = &at
+			}
+		}
+		if rotation := verify.Live(*credential, updated, observations, c.soak, snapshot.CollectedAt); rotation != nil {
+			snapshot.Rotations[credential.ID] = *rotation
+		}
+	}
 }
 
 func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]model.Workload, error) {

@@ -222,7 +222,74 @@ func TestWorkloadUsesHardestModeAndSkipsFinishedJobs(t *testing.T) {
 	if !strings.Contains(strings.Join(rotation.Retire.Notes, " "), "app/migrate has finished") {
 		t.Fatalf("finished Job must be noted: %v", rotation.Retire.Notes)
 	}
-	if rotation.ID == "" || rotation.Summary != "Credential prod/db rotated. 1 ExternalSecret updated. 0 of 1 workloads adopted (D). AWSPREVIOUS retire not recommended yet." {
+	if rotation.ID == "" || rotation.Summary != "Rotation of prod/db started at 2026-11-02T10:00:00Z. 1 of 1 ExternalSecrets updated. 0 of 1 workloads adopted (D). Retiring the old version (AWSPREVIOUS) is not recommended yet." {
 		t.Fatalf("unexpected id or summary: %q %q", rotation.ID, rotation.Summary)
+	}
+}
+func TestDetectT0GroupsTheLatestUpdatedEvents(t *testing.T) {
+	other := model.ObjectRef{Kind: "ExternalSecret", Namespace: "other", Name: "db"}
+	stale := model.ObjectRef{Kind: "ExternalSecret", Namespace: "stale", Name: "db"}
+	c := credential()
+	c.Bindings = append(c.Bindings, model.Binding{ExternalSecret: other}, model.Binding{ExternalSecret: stale})
+
+	if _, ok := DetectT0(c, map[model.ObjectRef]time.Time{}); ok {
+		t.Fatal("no Updated event must mean no rotation")
+	}
+	updated := map[model.ObjectRef]time.Time{
+		esRef: t0.Add(2 * time.Minute),
+		other: t0,
+		stale: t0.Add(-2 * time.Hour), // an older rotation, outside the window
+		{Kind: "ExternalSecret", Namespace: "unrelated", Name: "db"}: t0.Add(-time.Minute),
+	}
+	got, ok := DetectT0(c, updated)
+	if !ok || !got.Equal(t0) {
+		t.Fatalf("T0 = %s %v, want %s", got, ok, t0)
+	}
+}
+
+func TestDetectT0UsesTheRefreshInterval(t *testing.T) {
+	billing := model.ObjectRef{Kind: "ExternalSecret", Namespace: "billing", Name: "db"}
+	checkout := model.ObjectRef{Kind: "ExternalSecret", Namespace: "checkout", Name: "db"}
+	c := credential()
+	c.Bindings = []model.Binding{
+		{ExternalSecret: billing, RefreshInterval: "1h"},
+		{ExternalSecret: checkout, RefreshInterval: "1h"},
+	}
+	updated := map[model.ObjectRef]time.Time{billing: t0, checkout: t0.Add(45 * time.Minute)}
+	got, ok := DetectT0(c, updated)
+	if !ok || !got.Equal(t0) {
+		t.Fatalf("T0 = %s %v, want %s", got, ok, t0)
+	}
+	rotation := Evaluate(Input{Credential: c, T0: got, Updated: updated, Now: t0.Add(time.Hour)})
+	for _, binding := range rotation.Bindings {
+		if binding.Status != "updated" {
+			t.Fatalf("both bindings must be updated: %#v", rotation.Bindings)
+		}
+	}
+
+	// A short interval keeps the 30 minute floor.
+	c.Bindings[0].RefreshInterval, c.Bindings[1].RefreshInterval = "1m", "1m"
+	if got, _ := DetectT0(c, updated); !got.Equal(t0.Add(45 * time.Minute)) {
+		t.Fatalf("T0 = %s, want the newest event", got)
+	}
+}
+
+func TestLiveRotationWithoutVersions(t *testing.T) {
+	updated := map[model.ObjectRef]time.Time{esRef: t0}
+	if Live(credential(envConsumer()), map[model.ObjectRef]time.Time{}, nil, 0, t0) != nil {
+		t.Fatal("no Updated event must give no rotation")
+	}
+	rotation := Live(credential(envConsumer()), updated,
+		map[model.ObjectRef]Observation{apiRef: {OldestReadyPodStart: ptr(t0.Add(-2 * time.Minute)), RolloutComplete: true, ObservedAt: t0.Add(time.Minute)}},
+		0, t0.Add(time.Minute))
+	if rotation == nil || !rotation.T0.Equal(t0) || rotation.NewVersion != "" || rotation.OldVersion != "" || rotation.ID == "" {
+		t.Fatalf("unexpected live rotation: %#v", rotation)
+	}
+	if rotation.State != "CONSUMERS_PENDING" || rotation.Consumers[0].Status != "pending_restart" || rotation.Consumers[0].Grade != "D" {
+		t.Fatalf("an env consumer with pods from before the update must be pending restart: %#v", rotation.Consumers)
+	}
+	notes := strings.Join(rotation.Retire.Notes, " ")
+	if !strings.Contains(notes, "provider version is unknown") || rotation.Retire.Recommended {
+		t.Fatalf("empty versions must be explained and block retire: %#v", rotation.Retire)
 	}
 }

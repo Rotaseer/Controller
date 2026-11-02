@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,25 +19,26 @@ import (
 )
 
 func main() {
-	cfg, err := config.Parse(os.Args[1:])
-	if err != nil {
-		slog.Error("invalid configuration", "error_category", "invalid_configuration")
-		os.Exit(2)
+	cfg, code, ok := parseArgs(os.Args[1:], os.Stdout, os.Stderr)
+	if !ok {
+		os.Exit(code)
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(logger)
 
-	clients, err := discovery.NewClients(cfg.Kubeconfig)
+	clients, err := discovery.NewClients(cfg.Kubeconfig, cfg.Context)
 	if err != nil {
 		logger.Error("could not initialize Kubernetes client", "error_category", discovery.ErrorCategory(err))
 		os.Exit(1)
 	}
 
-	collector := discovery.NewCollector(clients, cfg.Namespaces)
-	store := state.NewStore()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	events := discovery.NewEventTracker(clients.Watch, cfg.Namespaces)
+	go events.Run(ctx)
+	collector := discovery.NewCollector(clients, cfg.Namespaces).WithEvents(events)
+	store := state.NewStore()
 
 	refresh := func() {
 		refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -51,6 +54,8 @@ func main() {
 			"externalsecrets", len(snapshot.ExternalSecrets),
 			"workloads", len(snapshot.Workloads),
 			"findings", len(snapshot.Findings),
+			"events_state", snapshot.Events.State,
+			"rotations", len(snapshot.Rotations),
 			"collection_state", snapshot.Collection.State,
 		)
 	}
@@ -88,4 +93,19 @@ func runRefreshLoop(ctx context.Context, interval time.Duration, refresh func())
 			refresh()
 		}
 	}
+}
+
+// parseArgs returns the config, or the exit code when the process should stop.
+// Help goes to stdout with code 0. A bad flag goes to stderr with code 2.
+func parseArgs(args []string, stdout, stderr io.Writer) (config.Config, int, bool) {
+	cfg, err := config.Parse(args)
+	switch {
+	case errors.Is(err, config.ErrHelp):
+		config.Usage(stdout)
+		return config.Config{}, 0, false
+	case err != nil:
+		fmt.Fprintf(stderr, "invalid configuration: %s\nRun with --help to see the flags.\n", err)
+		return config.Config{}, 2, false
+	}
+	return cfg, 0, true
 }

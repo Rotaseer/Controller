@@ -28,6 +28,18 @@ func TestStoryFollowsTheDemoScript(t *testing.T) {
 	if orders.DisplayName != "prod/orders-db" || orders.Plan.Verdict != "NEEDS_STEPS" || len(orders.Bindings) != 2 {
 		t.Fatalf("unexpected demo credential: %#v", orders)
 	}
+	var syncs []string
+	for _, step := range orders.Plan.Steps {
+		if step.Kind == "force_sync" {
+			syncs = append(syncs, step.Target.Kind+"/"+step.Target.Name)
+		}
+	}
+	if len(syncs) != 1 || syncs[0] != "ClusterExternalSecret/orders-db" {
+		t.Fatalf("the demo must force-sync through the parent once: %v", syncs)
+	}
+	if fixture.Settings["eventsWatch"].(map[string]interface{})["enabled"] != true {
+		t.Fatal("the demo settings should show the event watcher on")
+	}
 
 	grades := func(step int) map[string]string {
 		result := map[string]string{}

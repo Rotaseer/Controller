@@ -47,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/credentials", s.credentials)
 	mux.HandleFunc("GET /api/v1/credentials/{id}", s.credential)
 	mux.HandleFunc("GET /api/v1/credentials/{id}/plan", s.credentialPlan)
+	mux.HandleFunc("GET /api/v1/credentials/{id}/rotation", s.credentialRotation)
 	mux.HandleFunc("GET /api/v1/settings", s.settings)
 	mux.HandleFunc("/api/v1/", s.fallback)
 	mux.HandleFunc("/api", s.fallback)
@@ -268,25 +269,43 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 
 // Settings reports what this install can and cannot do today.
 func Settings(snapshot model.Snapshot) map[string]interface{} {
+	events := snapshot.Events.State
+	eventsMessage := map[string]string{
+		"watching":    "Watching ESO Updated events in the listed namespaces. The latest time per ExternalSecret is kept in memory and lost on restart.",
+		"polling":     "The event watch is not working, so Rotaseer lists events on each collection pass. Events that expire between passes are missed.",
+		"unavailable": "Rotaseer cannot list events. Without them it cannot see when ESO updated a Secret.",
+	}[events]
+	if eventsMessage == "" {
+		eventsMessage = "The event watcher has not started. Without it Rotaseer cannot see when ESO updated a Secret."
+	}
+	verifying := events == "watching" || events == "polling"
+	verificationMessage := "Live verification needs ESO Updated events, which Rotaseer cannot read right now."
+	if verifying {
+		verificationMessage = "Rotations are detected from ESO Updated events, because the provider version is unknown without AWS. " +
+			"Consumers are graded from pod start times, rollout status and Reloader annotations. " +
+			"App checks (rotaseer.io/verify) are not called, so live grades stop at B. Grade A needs an app check, so it appears only in the demo."
+	}
 	return map[string]interface{}{
 		"connectionStatus":       snapshot.Collection.State,
 		"eso":                    snapshot.ESO,
 		"namespaceCount":         snapshot.Collection.NamespaceCount,
 		"namespaces":             snapshot.Collection.Namespaces,
-		"supportedResourceTypes": []string{"ExternalSecret", "SecretStore", "ClusterSecretStore", "ClusterExternalSecret", "PushSecret", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"},
+		"supportedResourceTypes": []string{"ExternalSecret", "SecretStore", "ClusterSecretStore", "ClusterExternalSecret", "PushSecret", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod", "Event"},
 		"permissions":            map[string]interface{}{"mode": "read-only", "secretObjectsRequested": false, "mutationsEnabled": false},
-		"capabilities":           map[string]interface{}{"credentialInventory": true, "rotationPlans": true},
+		"capabilities":           map[string]interface{}{"credentialInventory": true, "rotationPlans": true, "liveVerification": verifying},
 		"aws": map[string]interface{}{
 			"connected": false,
 			"message":   "Plans use cluster data only. Version history and last access are not shown.",
 		},
 		"eventsWatch": map[string]interface{}{
-			"enabled": false,
-			"message": "Not built yet. Without it Rotaseer cannot see when ESO updated a Secret.",
+			"enabled": events == "watching",
+			"state":   events,
+			"message": eventsMessage,
 		},
 		"verification": map[string]interface{}{
-			"enabled": false,
-			"message": "Live rotation verification needs the ESO event watcher, which is not built yet.",
+			"enabled": verifying,
+			"message": verificationMessage,
+			"soak":    "24h",
 		},
 		"persistence": map[string]interface{}{"mode": "memory", "path": ""},
 		"observedAt":  snapshot.CollectedAt,
@@ -306,13 +325,15 @@ type CredentialSummary struct {
 	BindingCount   int                 `json:"bindingCount"`
 	ConsumerCount  int                 `json:"consumerCount"`
 	ProducerCount  int                 `json:"producerCount"`
+	RotationState  string              `json:"rotationState"` // empty when no rotation was seen
 }
 
-func Summarize(credential model.Credential) CredentialSummary {
+func Summarize(credential model.Credential, rotations map[string]model.Rotation) CredentialSummary {
 	summary := CredentialSummary{
 		ID: credential.ID, DisplayName: credential.DisplayName, Key: credential.Key, Resolution: credential.Resolution,
 		Verdict: credential.Plan.Verdict, MaxStaleWindow: credential.Plan.MaxStaleWindow, Namespaces: []string{},
 		BindingCount: len(credential.Bindings), ProducerCount: len(credential.Producers),
+		RotationState: rotations[credential.ID].State,
 	}
 	if len(credential.Plan.Reasons) > 0 {
 		summary.Reason = credential.Plan.Reasons[0]
@@ -332,10 +353,10 @@ func Summarize(credential model.Credential) CredentialSummary {
 }
 
 // SortedSummaries lists credentials worst verdict first, then by name.
-func SortedSummaries(credentials []model.Credential) []CredentialSummary {
+func SortedSummaries(credentials []model.Credential, rotations map[string]model.Rotation) []CredentialSummary {
 	items := make([]CredentialSummary, 0, len(credentials))
 	for _, credential := range credentials {
-		items = append(items, Summarize(credential))
+		items = append(items, Summarize(credential, rotations))
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		left, right := analyzer.VerdictRank(items[i].Verdict), analyzer.VerdictRank(items[j].Verdict)
@@ -360,7 +381,7 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 		byID[credential.ID] = credential
 	}
 	items := make([]CredentialSummary, 0, len(snapshot.Credentials))
-	for _, item := range SortedSummaries(snapshot.Credentials) {
+	for _, item := range SortedSummaries(snapshot.Credentials, snapshot.Rotations) {
 		if verdict != "" && item.Verdict != verdict {
 			continue
 		}
@@ -388,33 +409,44 @@ func credentialSearchText(credential model.Credential) string {
 
 var credentialIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
-func (s *Server) findCredential(w http.ResponseWriter, r *http.Request) (model.Credential, time.Time, bool) {
+func (s *Server) findCredential(w http.ResponseWriter, r *http.Request) (model.Credential, model.Snapshot, bool) {
 	id := r.PathValue("id")
 	if !credentialIDPattern.MatchString(id) {
 		writeError(w, http.StatusBadRequest, "invalid_credential_id", "Credential id must be 16 lowercase base32 characters.")
-		return model.Credential{}, time.Time{}, false
+		return model.Credential{}, model.Snapshot{}, false
 	}
 	snapshot := s.reader.Snapshot()
 	for _, credential := range snapshot.Credentials {
 		if credential.ID == id {
-			return credential, snapshot.CollectedAt, true
+			return credential, snapshot, true
 		}
 	}
 	writeError(w, http.StatusNotFound, "not_found", "The requested credential was not found in the current snapshot.")
-	return model.Credential{}, time.Time{}, false
+	return model.Credential{}, model.Snapshot{}, false
 }
 
 func (s *Server) credential(w http.ResponseWriter, r *http.Request) {
-	if credential, observedAt, ok := s.findCredential(w, r); ok {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"credential": credential, "observedAt": observedAt})
+	if credential, snapshot, ok := s.findCredential(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"credential": credential, "observedAt": snapshot.CollectedAt})
 	}
 }
 
 func (s *Server) credentialPlan(w http.ResponseWriter, r *http.Request) {
-	if credential, observedAt, ok := s.findCredential(w, r); ok {
+	if credential, snapshot, ok := s.findCredential(w, r); ok {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"credentialId": credential.ID, "displayName": credential.DisplayName, "plan": credential.Plan, "observedAt": observedAt,
+			"credentialId": credential.ID, "displayName": credential.DisplayName, "plan": credential.Plan, "observedAt": snapshot.CollectedAt,
 		})
+	}
+}
+
+// credentialRotation returns the latest live rotation, or null when none was seen.
+func (s *Server) credentialRotation(w http.ResponseWriter, r *http.Request) {
+	if credential, snapshot, ok := s.findCredential(w, r); ok {
+		var rotation *model.Rotation
+		if found, exists := snapshot.Rotations[credential.ID]; exists {
+			rotation = &found
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"credentialId": credential.ID, "rotation": rotation, "observedAt": snapshot.CollectedAt})
 	}
 }
 

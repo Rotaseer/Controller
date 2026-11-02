@@ -28,6 +28,7 @@ kubectl wait --for=condition=Ready externalsecret/demo-database-credentials \
   --namespace demo --timeout=180s
 kubectl wait --for=condition=Ready externalsecret/demo-database-credentials \
   --namespace demo-other --timeout=180s
+kubectl rollout status deployment/demo-api --namespace demo --timeout=180s
 
 docker build --tag "$IMAGE" "$ROOT"
 kind load docker-image "$IMAGE" --name "$CLUSTER_NAME"
@@ -68,6 +69,53 @@ curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials/$CREDENTIAL_ID/p
 jq -e --arg id "$CREDENTIAL_ID" '.credentialId == $id and .plan.verdict == "BLOCKED"' /tmp/crr-plan.json >/dev/null
 jq -e 'any(.plan.reasons[]; contains("pinned to version v1"))' /tmp/crr-plan.json >/dev/null
 jq -e 'any(.plan.steps[]; .kind == "restart" and .target.name == "demo-api")' /tmp/crr-plan.json >/dev/null
+curl --silent --fail "http://127.0.0.1:$PORT/api/v1/settings" >/tmp/crr-settings.json
+jq -e '.eventsWatch.enabled == true and .verification.enabled == true' /tmp/crr-settings.json >/dev/null
+
+# Rotate the fake value and force a sync. ESO emits an Updated event, and demo-api
+# keeps its ready pod from before the update, so Rotaseer must grade it as pending restart.
+kubectl patch secretstore demo-fake-provider --namespace demo --type json \
+  -p '[{"op":"replace","path":"/spec/provider/fake/data/0/value","value":"rotated-safe-local-demo-value"}]'
+kubectl annotate externalsecret demo-database-credentials --namespace demo force-sync="$(date +%s)" --overwrite
+UPDATED=""
+for _ in $(seq 1 60); do
+  kubectl get events --namespace demo \
+    --field-selector involvedObject.kind=ExternalSecret,involvedObject.name=demo-database-credentials,reason=Updated \
+    --output json >/tmp/crr-events.json
+  if jq -e '.items | length > 0' /tmp/crr-events.json >/dev/null; then UPDATED="yes"; break; fi
+  sleep 2
+done
+[[ -n "$UPDATED" ]] || { echo "ESO did not emit an Updated event for demo-database-credentials." >&2; exit 1; }
+ROTATION=""
+for _ in $(seq 1 30); do
+  curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials/$CREDENTIAL_ID/rotation" >/tmp/crr-rotation.json
+  if jq -e '.rotation != null and (.rotation.consumers | any(.workload.name == "demo-api" and .status == "pending_restart"))' /tmp/crr-rotation.json >/dev/null; then
+    ROTATION="yes"
+    break
+  fi
+  sleep 2
+done
+[[ -n "$ROTATION" ]] || { echo "Rotaseer did not report demo-api as pending restart." >&2; cat /tmp/crr-rotation.json >&2; exit 1; }
+jq -e '.rotation.state == "CONSUMERS_PENDING" and .rotation.newVersion == ""' /tmp/crr-rotation.json >/dev/null
+jq -e 'any(.rotation.bindings[]; .externalSecret.name == "demo-database-credentials" and .status == "updated")' /tmp/crr-rotation.json >/dev/null
+jq -e 'any(.rotation.consumers[]; .workload.name == "demo-api" and .grade == "D" and any(.evidence[]; contains("before the update")))' /tmp/crr-rotation.json >/dev/null
+curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials?namespace=demo" >/tmp/crr-credentials-after.json
+jq -e --arg id "$CREDENTIAL_ID" '.items | any(.id == $id and .rotationState == "CONSUMERS_PENDING")' /tmp/crr-credentials-after.json >/dev/null
+
+# After a restart every ready pod started after the update, so demo-api is adopted.
+kubectl rollout restart deployment/demo-api --namespace demo
+kubectl rollout status deployment/demo-api --namespace demo --timeout=180s
+ADOPTED=""
+for _ in $(seq 1 30); do
+  curl --silent --fail "http://127.0.0.1:$PORT/api/v1/credentials/$CREDENTIAL_ID/rotation" >/tmp/crr-rotation-after.json
+  if jq -e '.rotation.consumers | any(.workload.name == "demo-api" and .status == "adopted" and .grade == "B")' /tmp/crr-rotation-after.json >/dev/null; then
+    ADOPTED="yes"
+    break
+  fi
+  sleep 2
+done
+[[ -n "$ADOPTED" ]] || { echo "Rotaseer did not report demo-api as adopted after the restart." >&2; cat /tmp/crr-rotation-after.json >&2; exit 1; }
+
 if grep -E 'safe-local-demo-value|another-safe-local-demo-value' /tmp/crr-*.json; then
   echo "The API returned a fake provider value." >&2
   exit 1

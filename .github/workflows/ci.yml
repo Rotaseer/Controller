@@ -40,14 +40,8 @@ jobs:
         run: |
           helm lint deploy/helm/credential-rotation-readiness
           helm template crr deploy/helm/credential-rotation-readiness --namespace crr-system > /tmp/crr-chart.yaml
-          if grep -E 'resources: \["secrets"\]' /tmp/crr-chart.yaml; then
-            echo "The chart must not grant access to Kubernetes Secret objects." >&2
-            exit 1
-          fi
-          if grep -E 'verbs:.*"(get|watch|create|update|patch|delete)"' /tmp/crr-chart.yaml; then
-            echo "The collector only requires list permissions." >&2
-            exit 1
-          fi
+          # yq and jq come with the ubuntu-latest runner image.
+          bash scripts/check-chart-rbac.sh /tmp/crr-chart.yaml
       - name: Build container image
         run: docker build --tag rotaseer:ci .
 

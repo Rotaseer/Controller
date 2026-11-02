@@ -224,3 +224,65 @@ func TestSettingsReportsMissingCapabilities(t *testing.T) {
 		t.Fatalf("settings must report what is not built: %s", response.Body.String())
 	}
 }
+
+func TestCredentialRotationRoute(t *testing.T) {
+	snapshot := credentialSnapshot()
+	var orders model.Credential
+	for _, credential := range snapshot.Credentials {
+		if credential.DisplayName == "prod/orders-db" {
+			orders = credential
+		}
+	}
+	handler := NewServer(staticReader{snapshot: snapshot}).Handler()
+	get := func(path string) (int, map[string]interface{}) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		var body map[string]interface{}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatalf("invalid JSON from %s: %v", path, err)
+		}
+		return response.Code, body
+	}
+
+	code, body := get("/api/v1/credentials/" + orders.ID + "/rotation")
+	if rotation, present := body["rotation"]; code != http.StatusOK || !present || rotation != nil || body["observedAt"] == nil {
+		t.Fatalf("no rotation must be null: %d %v", code, body)
+	}
+	_, list := get("/api/v1/credentials")
+	for _, item := range list["items"].([]interface{}) {
+		if state, present := item.(map[string]interface{})["rotationState"]; !present || state != "" {
+			t.Fatalf("rotationState must be empty without a rotation: %v", item)
+		}
+	}
+
+	snapshot.Rotations = map[string]model.Rotation{orders.ID: {ID: "r1", CredentialID: orders.ID, State: "CONSUMERS_PENDING",
+		Consumers: []model.ConsumerProof{{Workload: model.ObjectRef{Kind: "Deployment", Namespace: "checkout", Name: "checkout-api"}, Status: "pending_restart", Grade: "D"}}}}
+	handler = NewServer(staticReader{snapshot: snapshot}).Handler()
+	code, body = get("/api/v1/credentials/" + orders.ID + "/rotation")
+	rotation, _ := body["rotation"].(map[string]interface{})
+	if code != http.StatusOK || body["credentialId"] != orders.ID || rotation["state"] != "CONSUMERS_PENDING" || rotation["newVersion"] != "" {
+		t.Fatalf("unexpected rotation: %d %v", code, body)
+	}
+	_, list = get("/api/v1/credentials?search=checkout-api")
+	if item := list["items"].([]interface{})[0].(map[string]interface{}); item["rotationState"] != "CONSUMERS_PENDING" {
+		t.Fatalf("list item must carry the rotation state: %v", item)
+	}
+	if code, _ := get("/api/v1/credentials/BAD/rotation"); code != http.StatusBadRequest {
+		t.Fatalf("invalid id must return 400, got %d", code)
+	}
+}
+
+func TestSettingsReportsLiveVerification(t *testing.T) {
+	for state, want := range map[string][2]bool{"watching": {true, true}, "polling": {false, true}, "unavailable": {false, false}} {
+		settings := Settings(model.Snapshot{Events: model.EventsStatus{State: state}})
+		events := settings["eventsWatch"].(map[string]interface{})
+		verification := settings["verification"].(map[string]interface{})
+		if events["enabled"] != want[0] || verification["enabled"] != want[1] {
+			t.Errorf("%s: events %v, verification %v", state, events["enabled"], verification["enabled"])
+		}
+		if want[1] && !strings.Contains(verification["message"].(string), "not called") {
+			t.Errorf("%s: the message must say app checks are not called: %v", state, verification["message"])
+		}
+	}
+}
