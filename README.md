@@ -10,7 +10,13 @@ This project does not read Kubernetes `Secret` objects or values, modify resourc
 
 ## Public demo
 
-The GitHub Pages site is a static showcase backed only by fictional sample records. It makes no API requests and does not connect to a Kubernetes cluster. The Pages workflow builds and deploys on pushes to `main`; for the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. To inspect real cluster data, run the backend and dashboard locally or deploy them inside a trusted network as described below.
+Live at https://riseagain-digital.github.io/rotaseer-demo/
+
+The demo is a static build of the dashboard backed only by fictional sample records. It makes no API requests and does not connect to a Kubernetes cluster.
+
+This repository is private and the organization is on GitHub Free, which does not allow Pages on private repositories. The Pages workflow therefore tests and builds the frontend with `VITE_DEMO_MODE=true` and pushes only the built files to the public [rotaseer-demo](https://github.com/RiseAgain-Digital/rotaseer-demo) repository, which serves them from its `main` branch. It runs on every push to `main` that touches `frontend/`, or by hand from the Actions tab. Authentication uses the `DEMO_DEPLOY_KEY` secret, the private half of a write deploy key on `rotaseer-demo`.
+
+To inspect real cluster data, run the backend and dashboard locally or deploy them inside a trusted network as described below.
 
 ## Requirements
 
