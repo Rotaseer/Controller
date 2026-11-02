@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/dependency"
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/dependency"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 func TestAnalyzeSeparatesSyncPropagationAndApplicationVerification(t *testing.T) {

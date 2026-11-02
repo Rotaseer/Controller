@@ -1,8 +1,8 @@
-# Credential Rotation Readiness POC  Proposed Architecture
+# Credential Rotation Readiness POC — Proposed Architecture
 
-**Stage:** 1  technical design  
+**Stage:** 1 — technical design  
 **Date:** 2 November 2026  
-**Status:** Stages 23 implemented; Docker, Helm, and Kind/ESO demo configuration added. Live Kind/ESO validation remains pending because this workspace has no Docker runtime.
+**Status:** Stages 2–3 implemented; Docker, Helm, and Kind/ESO demo configuration added. Live Kind/ESO validation remains pending because this workspace has no Docker runtime.
 
 ## 1. Product interpretation
 
@@ -116,7 +116,7 @@ Supported workload sources:
 - CSI `nodePublishSecretRef` where present in a Pod volume.
 - Volume mounts using `subPath` or `subPathExpr` are recorded against the volume source.
 
-A Secrets Store CSI Driver `SecretProviderClass` is a separate integration and will be reported as unsupported/unmapped in this POC. It is not treated as an ESO target. Direct references without a discovered ExternalSecret remain visible as workload dependencies with an ExternalSecret not discovered finding. Relationships are never inferred across namespaces.
+A Secrets Store CSI Driver `SecretProviderClass` is a separate integration and will be reported as unsupported/unmapped in this POC. It is not treated as an ESO target. Direct references without a discovered ExternalSecret remain visible as workload dependencies with an “ExternalSecret not discovered” finding. Relationships are never inferred across namespaces.
 
 The current POC does not evaluate ClusterSecretStore namespace eligibility conditions or selectors. It reports discovered ClusterSecretStores and validates store references by kind/name only; namespace-selector evaluation is a later enhancement.
 

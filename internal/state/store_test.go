@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 func TestPublishTracksNormalizedChangesAndKeepsBoundedHistory(t *testing.T) {

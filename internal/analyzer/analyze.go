@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 const overdueGrace = 2 * time.Minute

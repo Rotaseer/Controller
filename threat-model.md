@@ -1,4 +1,4 @@
-# Credential Rotation Readiness POC  Initial Threat Model
+# Credential Rotation Readiness POC — Initial Threat Model
 
 **Date:** 2 November 2026  
 **Scope:** Read-only local/Kind POC for ESO and Kubernetes workload discovery.  
@@ -79,7 +79,7 @@ Kubernetes list/get/watch permissions return whole resource objects, not only se
 
 ## 7. Optional Secret metadata integration
 
-The normal POC does not need Secret access. If a later feature needs to independently confirm target Secret existence, resourceVersion, or update time, Kubernetes RBAC cannot grant access only to metadata fields: a read returns the Secret data too. That integration must be separately documented and explicitly enabled, namespace-scoped, and reviewed. It must not be presented as metadata-only access. The safer default is to leave the evidence as ESO-reported synchronization and mark independent target verification unknown.
+The normal POC does not need Secret access. If a later feature needs to independently confirm target Secret existence, resourceVersion, or update time, Kubernetes RBAC cannot grant access only to metadata fields: a read returns the Secret data too. That integration must be separately documented and explicitly enabled, namespace-scoped, and reviewed. It must not be presented as “metadata-only” access. The safer default is to leave the evidence as ESO-reported synchronization and mark independent target verification unknown.
 
 ## 8. Security verification to implement
 
@@ -90,4 +90,3 @@ The normal POC does not need Secret access. If a later feature needs to independ
 - Verify no outbound telemetry or external API calls in normal startup.
 - Review all error paths for raw Kubernetes object/error formatting.
 - Keep the policy/limitation above in README and SECURITY.md.
-

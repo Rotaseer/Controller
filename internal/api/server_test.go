@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 type staticReader struct{ snapshot model.Snapshot }
@@ -117,7 +117,7 @@ func TestDashboardServesAssetsAndFallsBackForClientRoutes(t *testing.T) {
 		t.Fatalf("missing asset should return 404, got %d", missingAsset.Code)
 	}
 	post := httptest.NewRecorder()
-	handler.Handler().ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/", nil))
+	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/", nil))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("dashboard should be GET/HEAD only, got %d", post.Code)
 	}

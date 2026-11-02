@@ -1,0 +1,10 @@
+.git
+.github
+.gitignore
+.dockerignore
+work
+outputs
+frontend/node_modules
+frontend/dist
+**/*.log
+**/.env*

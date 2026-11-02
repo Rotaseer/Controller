@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 type Store struct {

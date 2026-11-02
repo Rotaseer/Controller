@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Backend tests and static analysis
+        run: |
+          go test ./...
+          go vet ./...
+      - name: Frontend tests and production build
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Validate Helm chart and Secret-free RBAC
+        run: |
+          helm lint deploy/helm/credential-rotation-readiness
+          helm template crr deploy/helm/credential-rotation-readiness --namespace crr-system > /tmp/crr-chart.yaml
+          if grep -E 'resources: \["secrets"\]' /tmp/crr-chart.yaml; then
+            echo "The chart must not grant access to Kubernetes Secret objects." >&2
+            exit 1
+          fi
+          if grep -E 'verbs:.*"(get|watch|create|update|patch|delete)"' /tmp/crr-chart.yaml; then
+            echo "The collector only requires list permissions." >&2
+            exit 1
+          fi
+      - name: Build container image
+        run: docker build --tag rotaseer:ci .
+
+  kind-eso-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.37.0
+      - name: Install Kind
+        run: |
+          go install sigs.k8s.io/kind@v0.33.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Smoke-test real ESO discovery
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes jq
+          bash scripts/kind-integration.sh

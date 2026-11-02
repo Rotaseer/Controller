@@ -3,7 +3,7 @@ package workloads
 import (
 	"sort"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 	corev1 "k8s.io/api/core/v1"
 )
 

@@ -1,7 +1,7 @@
-# Credential Rotation Readiness POC  Implementation Plan
+# Credential Rotation Readiness POC — Implementation Plan
 
 **Date:** 2 November 2026  
-**Current stage:** Stages 23 implemented; Helm, container, Kind/ESO fixtures, and CI added. Live cluster integration remains to be verified.
+**Current stage:** Stages 2–3 implemented; Helm, container, Kind/ESO fixtures, and CI added. Live cluster integration remains to be verified.
 
 ## 1. Stage 1 findings
 
@@ -45,7 +45,7 @@ credential-rotation-readiness/
 
 ## 3. Staged implementation
 
-### Stage 2  Go discovery, graph, findings, and API
+### Stage 2 — Go discovery, graph, findings, and API
 
 1. Create the Go module, config flags, structured logger, health endpoint, and cluster client initialization. Support kubeconfig for local runs and in-cluster auth for Helm.
 2. Implement version/capability detection for the ESO API and a version-pinned v1 reader for ExternalSecret, SecretStore, and ClusterSecretStore. Normalize only selected names, target/store refs, refresh fields, status fields, and safe metadata.
@@ -57,7 +57,7 @@ credential-rotation-readiness/
 
 **Implemented:** Go module/configuration, scoped typed and dynamic clients, workload Secret-reference extraction, namespaced graph, findings, normalized REST GET routes, in-memory change history, and unit tests. The React dashboard, frontend tests, static UI serving, Helm chart, multi-stage Dockerfile, fake-provider sample, Kind configuration, and CI workflow are also present. Helm RBAC uses namespaced list-only Roles plus a minimal cluster-scoped ClusterSecretStore reader. The real Kind/ESO smoke test is defined but has not run in this workspace.
 
-### Stage 3  React dashboard (implemented locally)
+### Stage 3 — React dashboard (implemented locally)
 
 1. Build the shell and responsive navigation in the navy, blue, and purple visual direction.
 2. Add Overview, Secrets inventory/details, Workloads, Findings, and Settings pages.
@@ -65,7 +65,7 @@ credential-rotation-readiness/
 4. Add loading, empty, partial-data, unsupported-ESO, stale-snapshot, and API-error states.
 5. Add frontend tests for severity filters, evidence-stage labels, and the unverified application/authentication states.
 
-### Stage 4  local deployment and real ESO demo (configuration implemented; runtime validation pending)
+### Stage 4 — local deployment and real ESO demo (configuration implemented; runtime validation pending)
 
 1. Add a pinned Kind cluster configuration matching the chosen ESO support target.
 2. Install ESO chart/image v2.14.0 with CRDs; inspect served API versions, CRD scopes, status subresources, and schema fields using Kubernetes API discovery and the installed OpenAPI schema.
@@ -74,7 +74,7 @@ credential-rotation-readiness/
 5. Document `make kind-up`, `make eso-install`, `make demo-install`, `make port-forward`, and `make kind-down` (names may be adjusted during implementation).
 6. Add integration checks for discovery, mapping, failed sync, multiple dependencies, cross-namespace non-linking, and no Secret reads.
 
-### Stage 5  quality and delivery review
+### Stage 5 — quality and delivery review
 
 1. Run Go unit/API tests, frontend tests, linters, build, and Kind/ESO integration tests.
 2. Review Helm RBAC for no Secret access and no write verbs.

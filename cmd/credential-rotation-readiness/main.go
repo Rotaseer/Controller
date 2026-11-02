@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/api"
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/config"
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/discovery"
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/state"
+	"github.com/riseagain-digital/rotaseer/internal/api"
+	"github.com/riseagain-digital/rotaseer/internal/config"
+	"github.com/riseagain-digital/rotaseer/internal/discovery"
+	"github.com/riseagain-digital/rotaseer/internal/state"
 )
 
 func main() {

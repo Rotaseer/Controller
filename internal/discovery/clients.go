@@ -42,7 +42,7 @@ func NewClients(kubeconfigPath string) (Clients, error) {
 	cfg.Timeout = 10 * time.Second
 	cfg.QPS = 20
 	cfg.Burst = 40
-	cfg.UserAgent = "credential-rotation-readiness-poc"
+	cfg.UserAgent = "rotaseer"
 
 	kubeClient, err := kubernetes.NewForConfig(cfg)
 	if err != nil {

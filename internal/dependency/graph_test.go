@@ -3,7 +3,7 @@ package dependency
 import (
 	"testing"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 )
 
 func TestBuildMatchesWithinNamespaceAndReportsOrphans(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 

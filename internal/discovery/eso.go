@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/riseagain-digital/credential-rotation-readiness-poc/internal/model"
+	"github.com/riseagain-digital/rotaseer/internal/model"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 

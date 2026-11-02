@@ -1,0 +1,11 @@
+/bin/
+dist/
+node_modules/
+/work/
+/outputs/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

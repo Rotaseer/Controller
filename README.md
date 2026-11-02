@@ -1,12 +1,16 @@
-# Credential Rotation Readiness POC
+# Rotaseer — Credential Rotation Readiness POC
 
 A read-only proof of concept for discovering External Secrets Operator (ESO) resources, finding Kubernetes workloads that reference their target Secrets, and showing evidence and uncertainty around credential refresh readiness.
 
 ## Status
 
-Stages 2 and 3 are implemented: scoped Kubernetes discovery, an in-memory dependency graph, rules-based findings, a read-only REST API, and a React dashboard. The Helm chart, multi-stage container build, pinned Kind/ESO demo configuration, and CI workflow are now included. The live Kind + ESO demo still needs to be run in an environment with Docker.
+Stages 2 and 3 are implemented: scoped Kubernetes discovery, an in-memory dependency graph, rules-based findings, a read-only REST API, and a React dashboard. The Helm chart, multi-stage container build, pinned Kind/ESO demo configuration, CI workflow, and GitHub Pages showcase are included. The live Kind + ESO demo still needs to be run in an environment with Docker.
 
 This project does not read Kubernetes `Secret` objects or values, modify resources, restart workloads, rotate or revoke credentials, or verify application authentication. A healthy ESO condition is evidence of ESO reconciliation only.
+
+## Public demo
+
+The GitHub Pages site is a static showcase backed only by fictional sample records. It makes no API requests and does not connect to a Kubernetes cluster. The Pages workflow builds and deploys on pushes to `main`; for the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. To inspect real cluster data, run the backend and dashboard locally or deploy them inside a trusted network as described below.
 
 ## Requirements
 
@@ -49,12 +53,12 @@ On Windows with Docker Desktop running, this command creates the pinned Kind clu
 
 Open `http://127.0.0.1:8080`. The demo provider uses only a synthetic local value. Stop port-forwarding with Ctrl+C. To remove the demo releases and namespaces, run `./scripts/demo.ps1 stop`; add `-DeleteCluster` to remove the entire Kind cluster. On Linux or CI, `bash scripts/kind-integration.sh` runs an end-to-end smoke test and deletes its temporary cluster.
 
-Build the container manually with `docker build -t credential-rotation-readiness-poc:0.1.0 .`. Install the Helm chart with:
+Build the container manually with `docker build -t rotaseer:0.1.0 .`. Install the Helm chart with:
 
 ```sh
 helm upgrade --install crr deploy/helm/credential-rotation-readiness \
   --namespace crr-system --create-namespace \
-  --set image.repository=credential-rotation-readiness-poc \
+  --set image.repository=rotaseer \
   --set image.tag=0.1.0 \
   --set namespaces[0]=demo
 ```
@@ -63,7 +67,7 @@ The API binds to `127.0.0.1:8080` by default. Use `--listen=:8080` only inside a
 
 ## API
 
-All endpoints are GET-only and return normalized DTOs. List endpoints accept bounded `search`, `namespace`, `limit` (1200), and `offset` filters; findings also accept `severity`.
+All endpoints are GET-only and return normalized DTOs. List endpoints accept bounded `search`, `namespace`, `limit` (1–200), and `offset` filters; findings also accept `severity`.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -82,7 +86,7 @@ The API reports five stages separately in its evidence and wording: ESO synchron
 
 The service lists ExternalSecrets, stores, supported workloads, ReplicaSets, Jobs, CronJobs, and Pods. It never calls the core Kubernetes Secret API. It projects an allowlist of fields into internal DTOs and does not cache raw objects, provider configuration, or condition messages.
 
-Kubernetes returns complete authorized workload and ESO objects. Therefore, a workload with a credential embedded in a plain environment literal or an ESO template could send those bytes through the Kubernetes client even though the collector ignores those fields. The POC assumes configured namespaces use Secret references rather than inline credentials. See [SECURITY.md](SECURITY.md) and [the threat model](outputs/threat-model.md).
+Kubernetes returns complete authorized workload and ESO objects. Therefore, a workload with a credential embedded in a plain environment literal or an ESO template could send those bytes through the Kubernetes client even though the collector ignores those fields. The POC assumes configured namespaces use Secret references rather than inline credentials. See [SECURITY.md](SECURITY.md) and [the threat model](threat-model.md).
 
 ## Project layout
 
@@ -111,6 +115,6 @@ implementation-plan.md              staged delivery plan
 - [Threat model](threat-model.md)
 - [Implementation plan](implementation-plan.md)
 
-The previous product name is intentionally omitted while the replacement brand is undecided.
+The product is branded **Rotaseer**. The repository slug and technical component names remain descriptive identifiers.
 
 Original proposal PDFs and visual references are preserved under [docs/reference](docs/reference/README.md). They are historical design inputs; the current POC scope is documented above and in the architecture and threat model.

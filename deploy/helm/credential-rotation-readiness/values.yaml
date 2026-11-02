@@ -1,0 +1,38 @@
+replicaCount: 1
+
+image:
+  repository: rotaseer
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+
+# Every namespace must be listed explicitly. RBAC is created only in these namespaces.
+namespaces:
+  - demo
+
+refreshInterval: 30s
+logLevel: info
+
+service:
+  type: ClusterIP
+  port: 80
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
