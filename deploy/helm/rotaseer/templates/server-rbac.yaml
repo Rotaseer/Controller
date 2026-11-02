@@ -1,0 +1,79 @@
+{{- if .Values.server.enabled }}
+{{- $component := dict "root" . "component" "server" }}
+{{- $name := printf "%s-reader" (include "rotaseer.serverName" .) }}
+# The server only reads. It has no access to Secrets and no write verbs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["clustersecretstores", "clusterexternalsecrets"]
+    verbs: ["list"]
+  - apiGroups: ["rotaseer.io"]
+    resources: ["clustersecretsources"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rotaseer.serverServiceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+{{- range $namespace := .Values.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Rotaseer Synced and ESO Updated events prove when a Secret changed. They expire, so they are watched.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["list"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets", "secretstores", "pushsecrets"]
+    verbs: ["list"]
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets", "secretsources"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rotaseer.serverServiceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+{{- end }}
+{{- end }}

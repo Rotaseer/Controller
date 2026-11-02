@@ -1,0 +1,89 @@
+image:
+  repository: rotaseer
+  tag: "0.2.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Every namespace must be listed. The controller syncs SyncedSecrets only here,
+# and both components get RBAC only here. There is no all namespaces mode.
+namespaces:
+  - demo
+
+logLevel: info
+
+# The sync engine. It is the only component that reads secret values and
+# writes Kubernetes Secrets.
+controller:
+  enabled: true
+  replicaCount: 1
+  # With leader election only one replica syncs at a time. It needs a Lease in
+  # the release namespace.
+  leaderElection: true
+  rollout:
+    # Lets SyncedSecrets with rollout.strategy Auto restart the Deployments,
+    # StatefulSets and DaemonSets that read the changed Secret. This grants
+    # list and patch on those workloads in every listed namespace. Set it to
+    # false to keep the controller away from workloads; Auto then only emits a
+    # RolloutDisabled event.
+    auto: true
+  # Workload identity auth (aws serviceAccount, azure and gcp workloadIdentity,
+  # vault kubernetes) creates short lived ServiceAccount tokens. This grants get
+  # on serviceaccounts and create on serviceaccounts/token. Turn it off when
+  # every source uses a Secret for auth.
+  serviceAccountTokens: true
+  vault:
+    # Audience of the ServiceAccount tokens sent to Vault Kubernetes auth. Set
+    # the same audience on every Vault role. It is a controller setting, so a
+    # source author cannot ask for a token the Kubernetes API accepts.
+    audience: vault
+    # Accept Vault servers on plain http. The Vault token and the ServiceAccount
+    # token then cross the network in clear text, so keep it off outside dev.
+    allowHTTP: false
+  # How often each SecretSource and ClusterSecretSource is checked. The sync
+  # interval of each SyncedSecret is its own spec.refreshInterval, 1h by default.
+  sourceCheckInterval: 5m
+  # Time limit for the provider calls of one sync.
+  syncTimeout: 30s
+  serviceAccount:
+    create: true
+    name: ""
+    # For example eks.amazonaws.com/role-arn when the controller itself uses IRSA.
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# The read-only API and dashboard. It has no access to Secrets.
+server:
+  enabled: true
+  replicaCount: 1
+  # How often the server lists ESO, Rotaseer and workload objects.
+  refreshInterval: 30s
+  serviceAccount:
+    create: true
+    name: ""
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

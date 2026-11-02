@@ -20,6 +20,66 @@ type Snapshot struct {
 	Events    EventsStatus        `json:"events"`
 	Rotations map[string]Rotation `json:"-"`
 	UID       string              `json:"-"`
+	// Rotaseer holds the rotaseer.io resources. ESO objects above are the import view.
+	Rotaseer      RotaseerCapability `json:"rotaseer"`
+	Sources       []Source           `json:"sources"`
+	SyncedSecrets []SyncedSecret     `json:"syncedSecrets"`
+	// SyncEvents says how Rotaseer Synced events are seen.
+	SyncEvents EventsStatus `json:"syncEvents"`
+}
+
+// Credential origins.
+const (
+	OriginRotaseer = "rotaseer"
+	OriginESO      = "eso"
+)
+
+// RotaseerCapability reports which rotaseer.io resources the API server serves.
+type RotaseerCapability struct {
+	State                string `json:"state"` // supported | partial | unsupported | unavailable
+	GroupVersion         string `json:"groupVersion,omitempty"`
+	SecretSources        bool   `json:"secretSources"`
+	ClusterSecretSources bool   `json:"clusterSecretSources"`
+	SyncedSecrets        bool   `json:"syncedSecrets"`
+}
+
+// Source is a SecretSource or ClusterSecretSource. It keeps the provider
+// type, its location and the auth method name, never auth material or data.
+type Source struct {
+	Kind       string      `json:"kind"`
+	Namespace  string      `json:"namespace,omitempty"`
+	Name       string      `json:"name"`
+	Provider   string      `json:"provider"`           // aws | azure | vault | gcp | fake
+	Location   string      `json:"location,omitempty"` // region, vault URL, server or project
+	Mount      string      `json:"mount,omitempty"`    // Vault KV v2 mount
+	AuthMethod string      `json:"authMethod,omitempty"`
+	SyncState  string      `json:"syncState"`
+	Conditions []Condition `json:"conditions"`
+}
+
+// SyncedSecret is the projection of a rotaseer.io SyncedSecret.
+type SyncedSecret struct {
+	Namespace          string          `json:"namespace"`
+	Name               string          `json:"name"`
+	TargetSecret       string          `json:"targetSecret"`
+	SourceRef          StoreReference  `json:"sourceRef"`
+	RefreshInterval    string          `json:"refreshInterval"`
+	Rollout            string          `json:"rollout"` // Auto | Manual
+	RemoteRefs         []RemoteRef     `json:"remoteRefs"`
+	SyncState          string          `json:"syncState"`
+	Conditions         []Condition     `json:"conditions"`
+	SyncedVersions     []SyncedVersion `json:"syncedVersions"`
+	LastSyncTime       *time.Time      `json:"lastSyncTime,omitempty"`
+	LastChangeTime     *time.Time      `json:"lastChangeTime,omitempty"`
+	Generation         int64           `json:"generation"`
+	ObservedGeneration int64           `json:"observedGeneration"`
+}
+
+// SyncedVersion is the provider version id a SyncedSecret holds for one remote key.
+type SyncedVersion struct {
+	Key      string     `json:"key"`
+	Version  string     `json:"version,omitempty"`
+	SyncedAt *time.Time `json:"syncedAt,omitempty"`
 }
 
 // EventsStatus reports how Rotaseer reads ESO Updated events.
@@ -128,7 +188,9 @@ type Workload struct {
 	ReloadHint      string     `json:"reloadHint,omitempty"` // rotaseer.io/reload: hot | restart
 	VerifyURL       string     `json:"verifyUrl,omitempty"`  // rotaseer.io/verify
 	LastReloadedAt  *time.Time `json:"lastReloadedAt,omitempty"`
-	UID             string     `json:"-"`
+	// RestartedAt is the rotaseer.io/restarted-at pod template annotation set by the controller.
+	RestartedAt *time.Time `json:"restartedAt,omitempty"`
+	UID         string     `json:"-"`
 }
 
 type SecretReference struct {
@@ -201,8 +263,11 @@ type CredentialKey struct {
 	Provider string `json:"provider"`
 	Account  string `json:"account,omitempty"` // filled once AWS is connected
 	Region   string `json:"region"`
+	// Location is the region, vault URL, Vault server or project of a rotaseer source.
+	Location string `json:"location,omitempty"`
+	Mount    string `json:"mount,omitempty"` // Vault KV v2 mount
 	Key      string `json:"key"`
-	StoreRef string `json:"storeRef"` // kind/namespace/name
+	StoreRef string `json:"storeRef"` // kind/namespace/name of the source or store
 }
 
 // A credential is one remote value in one store, not an ExternalSecret.
@@ -216,6 +281,7 @@ type Credential struct {
 	Producers   []ProducerRef   `json:"producers"`
 	Plan        RotationPlan    `json:"plan"`
 	Resolution  string          `json:"resolution"` // resolved | unresolved_find | missing_store
+	Origin      string          `json:"origin"`     // rotaseer | eso
 }
 
 // RemoteMetadata comes from provider metadata calls, never from values. It stays nil until AWS is connected.
@@ -240,7 +306,9 @@ type ProducerRef struct {
 	SourceSecret string    `json:"sourceSecret,omitempty"`
 }
 
-// Binding links one ExternalSecret to a credential and to the workloads that read its target Secret.
+// Binding links one SyncedSecret or ExternalSecret to a credential and to the
+// workloads that read its target Secret. The externalSecret field holds either
+// kind, for compatibility with the first API.
 type Binding struct {
 	ExternalSecret   ObjectRef  `json:"externalSecret"`
 	Parent           *ObjectRef `json:"parent,omitempty"`
@@ -253,6 +321,13 @@ type Binding struct {
 	StoreState       string     `json:"storeState"`
 	LastUpdatedEvent *time.Time `json:"lastUpdatedEvent,omitempty"`
 	Consumers        []Consumer `json:"consumers"`
+	// The fields below are set for SyncedSecrets only.
+	SyncReason      string     `json:"syncReason,omitempty"`      // Ready reason, such as TargetNotOwned
+	Rollout         string     `json:"rollout,omitempty"`         // Auto | Manual
+	SyncedVersion   string     `json:"syncedVersion,omitempty"`   // provider version the Secret holds
+	SyncedAt        *time.Time `json:"syncedAt,omitempty"`        // when that version was first synced
+	PreviousVersion string     `json:"previousVersion,omitempty"` // the version before it, when seen
+	LastSyncTime    *time.Time `json:"lastSyncTime,omitempty"`
 }
 
 type Consumer struct {
@@ -302,6 +377,7 @@ type BindingProof struct {
 	ExternalSecret ObjectRef  `json:"externalSecret"`
 	Status         string     `json:"status"` // updated | weak_sync | pending_sync
 	UpdatedAt      *time.Time `json:"updatedAt,omitempty"`
+	Version        string     `json:"version,omitempty"` // provider version it holds, SyncedSecrets only
 }
 
 type ConsumerProof struct {

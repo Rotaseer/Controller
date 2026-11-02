@@ -100,12 +100,13 @@ func Extract(kind, namespace, name, uid string, spec corev1.PodSpec) model.Workl
 }
 
 const (
-	reloaderAuto         = "reloader.stakater.com/auto"
-	reloaderSecretAuto   = "secret.reloader.stakater.com/auto"
-	reloaderSecretReload = "secret.reloader.stakater.com/reload"
-	reloaderLastReloaded = "reloader.stakater.com/last-reloaded-from"
-	reloadHintAnnotation = "rotaseer.io/reload"
-	verifyAnnotation     = "rotaseer.io/verify"
+	reloaderAuto          = "reloader.stakater.com/auto"
+	reloaderSecretAuto    = "secret.reloader.stakater.com/auto"
+	reloaderSecretReload  = "secret.reloader.stakater.com/reload"
+	reloaderLastReloaded  = "reloader.stakater.com/last-reloaded-from"
+	reloadHintAnnotation  = "rotaseer.io/reload"
+	verifyAnnotation      = "rotaseer.io/verify"
+	restartedAtAnnotation = "rotaseer.io/restarted-at"
 )
 
 // ApplyAnnotations reads reload and verify hints from the workload and its pod template.
@@ -128,6 +129,17 @@ func ApplyAnnotations(workload *model.Workload, objectAnnotations, templateAnnot
 	}
 	workload.VerifyURL = verifyURL(lookup(verifyAnnotation))
 	workload.LastReloadedAt = lastReloadedAt(templateAnnotations[reloaderLastReloaded])
+	workload.RestartedAt = restartedAt(templateAnnotations[restartedAtAnnotation])
+}
+
+// restartedAt reads the time the Rotaseer controller set on the pod template.
+func restartedAt(raw string) *time.Time {
+	at, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	if err != nil {
+		return nil
+	}
+	at = at.UTC()
+	return &at
 }
 
 func verifyURL(raw string) string {

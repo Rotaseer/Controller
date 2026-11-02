@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rotaseer
+description: Sync secrets from cloud stores into Kubernetes Secrets, and see every secret and its rotation plan in one read-only dashboard.
+type: application
+version: 0.2.0
+appVersion: "0.2.0"

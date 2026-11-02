@@ -52,7 +52,7 @@ func TestHelpIsNotAnError(t *testing.T) {
 	}
 	var out bytes.Buffer
 	Usage(&out)
-	for _, want := range []string{"Usage: credential-rotation-readiness", "-context", "-kubeconfig", "-namespaces"} {
+	for _, want := range []string{"Usage: rotaseer server", "-context", "-kubeconfig", "-namespaces"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("usage does not mention %q:\n%s", want, out.String())
 		}

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/riseagain-digital/rotaseer/internal/model"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -89,5 +91,17 @@ func TestExtractVolumeSubPathOnlyAppliesToMountedVolume(t *testing.T) {
 		if reference.SecretName == "unmounted-secret" && reference.SubPath {
 			t.Fatal("unmounted volume must not be marked subPath")
 		}
+	}
+}
+
+func TestApplyAnnotationsReadsTheRotaseerRestartTime(t *testing.T) {
+	var workload model.Workload
+	ApplyAnnotations(&workload, nil, map[string]string{"rotaseer.io/restarted-at": "2026-11-02T10:00:41Z"})
+	if workload.RestartedAt == nil || !workload.RestartedAt.Equal(time.Date(2026, 11, 2, 10, 0, 41, 0, time.UTC)) {
+		t.Fatalf("restart time not read: %v", workload.RestartedAt)
+	}
+	ApplyAnnotations(&workload, nil, map[string]string{"rotaseer.io/restarted-at": "yesterday"})
+	if workload.RestartedAt != nil {
+		t.Fatal("a bad restart time must be ignored")
 	}
 }

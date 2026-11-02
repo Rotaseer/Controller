@@ -1,6 +1,0 @@
-apiVersion: v2
-name: credential-rotation-readiness
-description: Read-only discovery and rotation readiness POC for Kubernetes and ESO.
-type: application
-version: 0.1.0
-appVersion: "0.1.0"

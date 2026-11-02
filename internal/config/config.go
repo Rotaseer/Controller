@@ -30,7 +30,7 @@ type rawFlags struct {
 }
 
 func define(cfg *Config, raw *rawFlags) *flag.FlagSet {
-	flags := flag.NewFlagSet("credential-rotation-readiness", flag.ContinueOnError)
+	flags := flag.NewFlagSet("rotaseer server", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&cfg.ListenAddress, "listen", "127.0.0.1:8080", "HTTP listen address")
 	flags.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "kubeconfig path; defaults to in-cluster or the user's kubeconfig")
@@ -45,7 +45,7 @@ func define(cfg *Config, raw *rawFlags) *flag.FlagSet {
 // Usage writes the command line help.
 func Usage(w io.Writer) {
 	flags := define(&Config{}, &rawFlags{})
-	fmt.Fprintln(w, "Usage: credential-rotation-readiness [flags]")
+	fmt.Fprintln(w, "Usage: rotaseer server [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Rotaseer reads ESO, workload and event objects in the given namespaces and serves a read-only API.")
 	fmt.Fprintln(w, "")

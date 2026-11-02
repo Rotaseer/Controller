@@ -10,16 +10,17 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY api/ ./api/
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/credential-rotation-readiness ./cmd/credential-rotation-readiness
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/rotaseer ./cmd/rotaseer
 
 FROM scratch
 COPY --from=app-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=app-build /out/credential-rotation-readiness /credential-rotation-readiness
+COPY --from=app-build /out/rotaseer /rotaseer
 COPY --from=web-build /src/frontend/dist/ /app/web/
 USER 65532:65532
 EXPOSE 8080
-ENTRYPOINT ["/credential-rotation-readiness"]
+ENTRYPOINT ["/rotaseer"]

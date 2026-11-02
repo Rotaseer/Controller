@@ -1,0 +1,138 @@
+{{- if .Values.controller.enabled }}
+{{- $component := dict "root" . "component" "controller" }}
+{{- $base := include "rotaseer.controllerName" . }}
+{{- $sa := include "rotaseer.controllerServiceAccountName" . }}
+# Cluster wide the controller only sees its own ClusterSecretSources. It gets
+# no Secret access here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $base }}-sources
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: ["rotaseer.io"]
+    resources: ["clustersecretsources"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rotaseer.io"]
+    resources: ["clustersecretsources/status"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $base }}-sources
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $base }}-sources
+{{- range $namespace := .Values.namespaces }}
+---
+# Secrets are read with get and written with create, update and patch. There is
+# no list or watch: RBAC cannot limit them to the managed-by label, so the
+# controller reads each target Secret by name and never caches Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $base }}-sync
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets", "secretsources"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets/status", "secretsources/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  {{- if $.Values.controller.serviceAccountTokens }}
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  {{- end }}
+  {{- if $.Values.controller.rollout.auto }}
+  # Only for SyncedSecrets with rollout.strategy Auto. Turn off with controller.rollout.auto=false.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $base }}-sync
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $base }}-sync
+{{- end }}
+---
+# The release namespace holds the auth Secrets of ClusterSecretSources and the
+# leader election Lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $base }}-auth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+  {{- if .Values.controller.serviceAccountTokens }}
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  {{- end }}
+  {{- if .Values.controller.leaderElection }}
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  # Leader election reports through the core events API.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $base }}-auth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $base }}-auth
+{{- end }}
