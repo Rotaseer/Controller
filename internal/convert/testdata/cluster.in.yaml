@@ -1,0 +1,36 @@
+apiVersion: external-secrets.io/v1
+kind: ClusterExternalSecret
+metadata:
+  name: shared-db
+spec:
+  externalSecretName: shared-db
+  externalSecretMetadata:
+    labels:
+      app: shared
+  namespaces:
+    - orders
+    - billing
+  namespaceSelectors:
+    - matchLabels:
+        db: shared
+  refreshTime: 1m
+  externalSecretSpec:
+    refreshInterval: 1h
+    secretStoreRef:
+      name: aws-keys
+      kind: ClusterSecretStore
+    data:
+      - secretKey: url
+        remoteRef:
+          key: prod/shared-db
+          property: url
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: push
+  namespace: orders
+spec:
+  selector:
+    secret:
+      name: x

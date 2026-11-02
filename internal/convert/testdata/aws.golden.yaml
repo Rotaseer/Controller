@@ -1,0 +1,66 @@
+# Converted from SecretStore payments/aws-store
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: aws-store
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  provider:
+    aws:
+      region: eu-west-1
+      auth:
+        serviceAccount:
+          name: payments-reader
+---
+# Converted from ClusterSecretStore aws-keys
+apiVersion: rotaseer.io/v1alpha1
+kind: ClusterSecretSource
+metadata:
+  name: aws-keys
+spec:
+  provider:
+    aws:
+      region: us-east-1
+      auth:
+        secretRef:
+          name: aws-creds
+          accessKeyIDKey: access-key-id
+          secretAccessKeyKey: secret-access-key
+---
+# Converted from ExternalSecret payments/orders-db
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: orders-db
+  namespace: payments
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: aws-store
+  refreshInterval: 15m
+  target:
+    name: orders-db-credentials
+  data:
+    - secretKey: username
+      remoteRef:
+        key: prod/orders-db
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: prod/orders-db
+        property: password
+        version: AWSCURRENT
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: untouched
+data:
+  a: b
+# issues
+# ClusterSecretStore aws-keys: spec.provider.aws.auth.secretRef.accessKeyIDSecretRef.namespace: not converted, a ClusterSecretSource reads auth objects from the controller namespace
+# ClusterSecretStore aws-keys: spec.provider.aws.auth.secretRef.secretAccessKeySecretRef.namespace: not converted, a ClusterSecretSource reads auth objects from the controller namespace
+# ClusterSecretStore aws-keys: spec.provider.aws.role: not supported, the field was not converted
+# ExternalSecret payments/orders-db: spec.data[2].remoteRef.decodingStrategy: value "Base64" is not supported, the entry was not converted

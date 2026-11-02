@@ -1,0 +1,66 @@
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault
+  namespace: shop
+spec:
+  provider:
+    vault:
+      server: https://vault.example.com:8200
+      path: kv
+      version: v2
+      namespace: team-a
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: shop
+          serviceAccountRef:
+            name: shop-vault
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-token
+  namespace: shop
+spec:
+  provider:
+    vault:
+      server: http://vault.vault:8200
+      auth:
+        tokenSecretRef:
+          name: vault-token
+          key: token
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-v1
+  namespace: shop
+spec:
+  provider:
+    vault:
+      server: http://vault.vault:8200
+      version: v1
+      auth:
+        tokenSecretRef:
+          name: vault-token
+          key: token
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: shop-api
+  namespace: shop
+spec:
+  refreshInterval: "0"
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: vault
+  target:
+    template:
+      type: kubernetes.io/dockerconfigjson
+  data:
+    - secretKey: token
+      remoteRef:
+        key: shop/api
+        property: token

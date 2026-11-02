@@ -1,0 +1,80 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: app-config
+  namespace: web
+spec:
+  secretStoreRef:
+    name: gcp
+  dataFrom:
+    - extract:
+        key: web/app-config
+    - extract:
+        key: web/flags
+        version: "3"
+    - find:
+        name:
+          regexp: ^web-
+    - extract:
+        key: web/other
+      rewrite:
+        - regexp:
+            source: "^(.*)$"
+            target: "web_$1"
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: gcp
+  namespace: web
+spec:
+  provider:
+    gcpsm:
+      projectID: acme-prod
+      auth:
+        workloadIdentity:
+          clusterLocation: europe-west1
+          clusterName: prod
+          serviceAccountRef:
+            name: web-reader
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: azure
+  namespace: web
+spec:
+  provider:
+    azurekv:
+      vaultUrl: https://acme.vault.azure.net
+      tenantId: 00000000-0000-0000-0000-000000000000
+      authSecretRef:
+        clientId:
+          name: azure-sp
+          key: client-id
+        clientSecret:
+          name: azure-sp
+          key: client-secret
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: fake
+  namespace: web
+spec:
+  provider:
+    fake:
+      data:
+        - key: demo/db
+          value: '{"user":"demo"}'
+          version: v1
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: doppler
+  namespace: web
+spec:
+  provider:
+    doppler:
+      auth: {}

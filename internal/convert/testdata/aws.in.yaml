@@ -1,0 +1,76 @@
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-store
+  namespace: payments
+  labels:
+    team: payments
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: "{}"
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: eu-west-1
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: payments-reader
+---
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: aws-keys
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-east-1
+      role: arn:aws:iam::123456789012:role/reader
+      auth:
+        secretRef:
+          accessKeyIDSecretRef:
+            name: aws-creds
+            key: access-key-id
+            namespace: external-secrets
+          secretAccessKeySecretRef:
+            name: aws-creds
+            key: secret-access-key
+            namespace: external-secrets
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: orders-db
+  namespace: payments
+spec:
+  refreshInterval: 15m
+  secretStoreRef:
+    name: aws-store
+    kind: SecretStore
+  target:
+    name: orders-db-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: username
+      remoteRef:
+        key: prod/orders-db
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: prod/orders-db
+        property: password
+        version: AWSCURRENT
+    - secretKey: cert
+      remoteRef:
+        key: prod/orders-cert
+        decodingStrategy: Base64
+status:
+  refreshTime: "2026-10-01T00:00:00Z"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: untouched
+data:
+  a: b

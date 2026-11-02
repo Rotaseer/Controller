@@ -1,0 +1,53 @@
+# Converted from SecretStore shop/vault
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: vault
+  namespace: shop
+spec:
+  provider:
+    vault:
+      server: https://vault.example.com:8200
+      mount: kv
+      auth:
+        kubernetes:
+          role: shop
+          mountPath: kubernetes
+          serviceAccount: shop-vault
+---
+# Converted from SecretStore shop/vault-token
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: vault-token
+  namespace: shop
+spec:
+  provider:
+    vault:
+      server: http://vault.vault:8200
+      auth:
+        tokenSecretRef:
+          name: vault-token
+          key: token
+---
+# Converted from ExternalSecret shop/shop-api
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: shop-api
+  namespace: shop
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: vault
+  data:
+    - secretKey: token
+      remoteRef:
+        key: shop/api
+        property: token
+# issues
+# SecretStore shop/vault: spec.provider.vault.namespace: not supported, the field was not converted
+# SecretStore shop/vault-v1: spec.provider.vault.version: only KV version 2 is supported, the object was not converted
+# ExternalSecret shop/shop-api: spec.refreshInterval: 0 means sync once in ESO, rotaseer always refreshes, the default of 1h applies
+# ExternalSecret shop/shop-api: spec.refreshPolicy: value "CreatedOnce" is not supported, only "Periodic"
+# ExternalSecret shop/shop-api: spec.target.template: not supported, the field was not converted

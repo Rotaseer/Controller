@@ -1,0 +1,65 @@
+# Converted from ExternalSecret web/app-config
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: app-config
+  namespace: web
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: gcp
+  dataFrom:
+    - key: web/app-config
+---
+# Converted from SecretStore web/gcp
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: gcp
+  namespace: web
+spec:
+  provider:
+    gcp:
+      projectID: acme-prod
+      auth:
+        workloadIdentity:
+          serviceAccount: web-reader
+---
+# Converted from SecretStore web/azure
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: azure
+  namespace: web
+spec:
+  provider:
+    azure:
+      vaultURL: https://acme.vault.azure.net
+      auth:
+        clientSecretRef:
+          name: azure-sp
+          tenantIDKey: ""
+          clientIDKey: client-id
+          clientSecretKey: client-secret
+---
+# Converted from SecretStore web/fake
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: fake
+  namespace: web
+spec:
+  provider:
+    fake:
+      data:
+        - key: demo/db
+          value: '{"user":"demo"}'
+          version: v1
+# issues
+# ExternalSecret web/app-config: spec.dataFrom[1].extract.version: dataFrom reads the current whole object only, the entry was not converted
+# ExternalSecret web/app-config: spec.dataFrom[2].find: not supported, the entry was not converted
+# ExternalSecret web/app-config: spec.dataFrom[3].rewrite: not supported, the entry was not converted
+# SecretStore web/gcp: spec.provider.gcpsm.auth.workloadIdentity.clusterLocation: not supported, the field was not converted
+# SecretStore web/gcp: spec.provider.gcpsm.auth.workloadIdentity.clusterName: not supported, the field was not converted
+# SecretStore web/azure: spec.provider.azurekv.tenantId: rotaseer reads the tenant id from the auth Secret: add it to Secret azure-sp and set auth.clientSecretRef.tenantIDKey
+# SecretStore web/doppler: spec.provider.doppler: this provider is not supported, the object was not converted

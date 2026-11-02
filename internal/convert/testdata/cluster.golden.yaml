@@ -1,0 +1,40 @@
+# Converted from ClusterExternalSecret shared-db
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: shared-db
+  namespace: orders
+  labels:
+    app: shared
+spec:
+  sourceRef:
+    kind: ClusterSecretSource
+    name: aws-keys
+  refreshInterval: 1h
+  data:
+    - secretKey: url
+      remoteRef:
+        key: prod/shared-db
+        property: url
+---
+# Converted from ClusterExternalSecret shared-db
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: shared-db
+  namespace: billing
+  labels:
+    app: shared
+spec:
+  sourceRef:
+    kind: ClusterSecretSource
+    name: aws-keys
+  refreshInterval: 1h
+  data:
+    - secretKey: url
+      remoteRef:
+        key: prod/shared-db
+        property: url
+# issues
+# ClusterExternalSecret shared-db: spec.namespaceSelectors: selectors cannot be resolved from a file; list the namespaces in spec.namespaces
+# PushSecret orders/push: PushSecret has no rotaseer equivalent, the object was not converted
