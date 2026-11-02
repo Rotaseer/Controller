@@ -115,7 +115,8 @@ for image in "${EXTRA_IMAGES[@]}"; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 done
 case "$RUNTIME" in
-  kind) for image in "$IMAGE" "${EXTRA_IMAGES[@]}"; do kind load docker-image "$image" --name "$CLUSTER"; done ;;
+  # kind cannot load pulled multi-platform images, so its nodes pull public images themselves.
+  kind) kind load docker-image "$IMAGE" --name "$CLUSTER" ;;
   k3d) k3d image import --cluster "$CLUSTER" "$IMAGE" "${EXTRA_IMAGES[@]}" ;;
 esac
 
