@@ -1,5 +1,9 @@
 name: Publish Rotaseer demo to GitHub Pages
 
+# Rotaseer is private and the org is on GitHub Free, so Pages cannot be
+# enabled here. The demo build is pushed to the public rotaseer-demo repo,
+# which serves it from its main branch.
+
 on:
   push:
     branches: ["main"]
@@ -16,11 +20,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: read
+    environment:
+      name: demo
+      url: https://riseagain-digital.github.io/rotaseer-demo/
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -28,32 +32,19 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Configure GitHub Pages
-        id: pages
-        uses: actions/configure-pages@v5
       - name: Build synthetic-data demo
         working-directory: frontend
         env:
           VITE_DEMO_MODE: "true"
-          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
           npm ci --no-audit --no-fund
-          npm run build:pages -- --base="${PAGES_BASE_PATH}/"
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
+          npm run build:pages -- --base=/rotaseer-demo/
+      - name: Push build to rotaseer-demo
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: frontend/dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          deploy_key: ${{ secrets.DEMO_DEPLOY_KEY }}
+          external_repository: RiseAgain-Digital/rotaseer-demo
+          publish_branch: main
+          publish_dir: frontend/dist
+          force_orphan: true
+          commit_message: "Publish demo from Rotaseer"
