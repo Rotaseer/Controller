@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Can I rotate this credential now? See every consumer, the steps, and proof each one picked up the new value.</p>
+<p align="center">Sync secrets into Kubernetes, see every secret in one place, and rotate them with proof that each consumer picked up the new version.</p>
 
 <p align="center">
   <a href="https://github.com/RiseAgain-Digital/Rotaseer/actions/workflows/ci.yml"><img src="https://github.com/RiseAgain-Digital/Rotaseer/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -15,39 +15,260 @@
 
 ## What it is
 
-Rotaseer is a read-only service for Kubernetes clusters that use External Secrets Operator (ESO) with AWS Secrets Manager. It answers one question for one production credential: can I rotate it now? It finds every ExternalSecret, Secret and workload that reads the credential, and gives a verdict with the exact steps to run. It never reads secret values.
+Rotaseer is one product that replaces External Secrets Operator (ESO). It has three parts, all in one binary and one image:
+
+- **A sync controller.** `rotaseer controller` reads secrets from AWS Secrets Manager, Azure Key Vault, HashiCorp Vault KV v2 and Google Secret Manager, and writes them into Kubernetes Secrets. A fake provider exists for demos and tests. It records the exact provider version it synced, and with rollout Auto it restarts the workloads that read the Secret.
+- **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values.
+- **A CLI.** `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
+
+What it keeps from the first version: the rotation plan with ordered commands, the verifier with grades A to D, the map from credential to Secret to workload, and the read-only view of ESO objects, now used as an import view.
 
 ## Public demo
 
 https://riseagain-digital.github.io/rotaseer-demo/
 
-The demo uses fictional data for `prod/orders-db` in five steps: plan, execute, verify, restart, retire. It makes no API calls and does not connect to a cluster.
+The demo uses fictional data for a company called Northwind Pay. It rotates `prod/orders-db` in five steps: plan, `rotaseer put`, sync, restart and retire. It also shows the CLI encrypting a file and converting ESO manifests. It makes no API calls and does not connect to a cluster.
+
+## Quick start
+
+You need a cluster, Helm, and an image built from this repo.
+
+```sh
+docker build -t rotaseer:0.2.0 .
+helm upgrade --install rotaseer deploy/helm/rotaseer \
+  --namespace rotaseer --create-namespace \
+  --set image.repository=rotaseer \
+  --set image.tag=0.2.0 \
+  --set 'namespaces={checkout,payments}'
+```
+
+The chart installs the `rotaseer.io` CRDs, the controller and the server. List every namespace you want Rotaseer to work in, and create them first, because the chart puts Roles in each one. There is no all namespaces mode. The CLI looks for ClusterSecretSource auth Secrets in the `rotaseer` namespace by default, so that name saves a flag.
+
+Open the dashboard:
+
+```sh
+kubectl port-forward --namespace rotaseer svc/rotaseer-server 8080:80
+```
+
+### AWS Secrets Manager
+
+A ClusterSecretSource can be used from any listed namespace. With `serviceAccount` auth, the controller asks for a token for that ServiceAccount and exchanges it for the role in its `eks.amazonaws.com/role-arn` annotation. For a ClusterSecretSource the ServiceAccount lives in the controller namespace.
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rotaseer-aws
+  namespace: rotaseer
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/rotaseer-orders
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: ClusterSecretSource
+metadata:
+  name: aws-prod
+spec:
+  provider:
+    aws:
+      region: eu-west-1
+      auth:
+        serviceAccount:
+          name: rotaseer-aws
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: orders-db
+  namespace: checkout
+spec:
+  sourceRef:
+    kind: ClusterSecretSource
+    name: aws-prod
+  refreshInterval: 1h
+  target:
+    name: orders-db
+  data:
+    - secretKey: password
+      remoteRef:
+        key: prod/orders-db
+        property: password
+  rollout:
+    strategy: Auto
+```
+
+The IAM role needs `secretsmanager:GetSecretValue` on the keys you sync, plus `DescribeSecret` and `ListSecretVersionIds` if you use `rotaseer get-versions`.
+
+### HashiCorp Vault KV v2
+
+A SecretSource is namespaced, and its auth objects live in its own namespace. With `kubernetes` auth, the controller logs in to Vault with a token for the named ServiceAccount.
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payments-vault
+  namespace: payments
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SecretSource
+metadata:
+  name: vault-platform
+  namespace: payments
+spec:
+  provider:
+    vault:
+      server: https://vault.example.internal:8200
+      mount: secret
+      auth:
+        kubernetes:
+          role: payments
+          mountPath: kubernetes
+          serviceAccount: payments-vault
+---
+apiVersion: rotaseer.io/v1alpha1
+kind: SyncedSecret
+metadata:
+  name: stripe-api
+  namespace: payments
+spec:
+  sourceRef:
+    kind: SecretSource
+    name: vault-platform
+  target:
+    name: stripe-api
+  dataFrom:
+    - key: payments/stripe
+```
+
+`dataFrom` reads the whole KV entry and writes one Secret key per field. The Vault role must bind the `payments-vault` ServiceAccount in `payments` and allow `read` on `secret/data/payments/stripe`.
+
+Check the result:
+
+```sh
+kubectl get syncedsecret --namespace payments
+kubectl get secret stripe-api --namespace payments -o jsonpath='{.metadata.annotations.rotaseer\.io/synced-versions}'
+```
+
+To sync now instead of waiting for the refresh interval:
+
+```sh
+kubectl annotate syncedsecret stripe-api --namespace payments rotaseer.io/force-sync="$(date +%s)" --overwrite
+```
+
+Azure Key Vault, Google Secret Manager and the fake provider are set up the same way. Their fields are in [docs/architecture.md](docs/architecture.md#crds).
+
+### Encrypt a file with the CLI
+
+```sh
+recipient=$(rotaseer keygen -o key.txt)
+rotaseer encrypt -r "$recipient" --encrypted-regex '^(data|stringData)$' orders.yaml > orders.enc.yaml
+rotaseer decrypt -i key.txt orders.enc.yaml
+rotaseer edit -i key.txt orders.enc.yaml
+```
+
+Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The file format and every command are in [docs/cli.md](docs/cli.md).
+
+## Migrate from ESO
+
+`rotaseer convert eso` reads ESO manifests and prints Rotaseer manifests:
+
+- SecretStore becomes SecretSource, and ClusterSecretStore becomes ClusterSecretSource.
+- ExternalSecret becomes SyncedSecret.
+- ClusterExternalSecret becomes one SyncedSecret per namespace in `spec.namespaces`.
+
+```sh
+kubectl get externalsecret orders-db --namespace checkout -o yaml | rotaseer convert eso -
+rotaseer convert eso --strict eso-manifests.yaml > rotaseer-manifests.yaml
+```
+
+Every field it cannot convert is listed on stderr as `Not converted: <Kind ns/name>: <field>: <reason>`. `--strict` exits with code 1 when there is any. Read that list before you apply the output.
+
+A Secret that ESO created is not taken over. The controller only writes Secrets that carry its `rotaseer.io/managed-by=rotaseer` label and an owner reference to the SyncedSecret, and reports `TargetNotOwned` otherwise. Point the SyncedSecret at a new target name, or delete the ESO Secret once ESO no longer manages it.
+
+While both run, the dashboard shows ESO credentials next to Rotaseer ones, marked with origin `eso`, and their plan says how to convert them.
+
+## Rotation plan and verification
+
+For each credential, the server answers: can I rotate it now, and did every consumer pick up the new version?
+
+- **Plan.** The verdict is SAFE, NEEDS_STEPS, BLOCKED or UNKNOWN, with ordered commands for a human to run: fix, `rotaseer put`, force sync, restart, wait, verify and retire. Rotaseer prints the commands and never runs them. A Deployment, StatefulSet or DaemonSet whose SyncedSecrets all use rollout Auto gets no restart step, because the controller restarts it.
+- **Verification.** Each SyncedSecret reports the provider version it holds in `status.syncedVersions`, so the server knows the exact new and old version of a rotation. A SyncedSecret that still holds the old version shows as "still holds version X, not Y". Each consumer then gets a grade from pod start times and rollout status.
+
+| Grade | Meaning |
+|---|---|
+| A | Adopted, and the app check in `rotaseer.io/verify` returned 2xx afterwards. The check is not called yet, so live grades stop at B. The demo shows A with a simulated check |
+| B | The oldest Ready pod started after the sync and the rollout is complete |
+| C | Volume consumer, the propagation window has passed, the app reload is not proven |
+| D | Pending sync, pending restart or a failed check |
+
+Retire is recommended only when every consumer is at grade B or better and the soak time, 24h by default, has passed. Rotaseer never deletes a version. Details are in [docs/architecture.md](docs/architecture.md#verification).
+
+## Security model
+
+- **The controller reads values.** It is the only component that calls providers for values and writes Kubernetes Secrets. On Secrets it has `get`, `create`, `update` and `patch` in the listed namespaces, and never `list` or `watch`. It writes only Secrets it owns.
+- **The server never sees values.** It runs with its own ServiceAccount and has no RBAC on Secrets. It uses `get`, `list` and `watch` only.
+- **No values outside Secrets.** Values and hashes of values never go into status, annotations, events or logs. Change detection compares the new data with the current Secret in memory, and status records provider version ids only, never a value or a hash. Provider errors keep a category and fixed text only.
+- **Rollout is optional.** With `controller.rollout.auto=true`, the default, the controller also gets `list` and `patch` on Deployments, StatefulSets and DaemonSets, to set `rotaseer.io/restarted-at`. Set it to `false` to keep the controller away from workloads.
+- **The dashboard has no login.** Reach it through `kubectl port-forward` or another private path.
+
+The full picture, including what changed now that Rotaseer reads values, is in [docs/threat-model.md](docs/threat-model.md).
+
+## API
+
+The server API is GET only. List endpoints accept `search` (up to 100 characters), `namespace`, `limit` (1 to 200) and `offset`, and return `items`, `count`, `total` and `observedAt`.
+
+| Endpoint | Returns |
+| --- | --- |
+| `/api/v1/health` | Collection state, last attempt and success, Rotaseer and ESO capability |
+| `/api/v1/overview` | Counts, sync states, finding totals, recent changes |
+| `/api/v1/sources` | SecretSources and ClusterSecretSources with provider, location, auth method name, readiness and the number of SyncedSecrets that use them. Never auth material |
+| `/api/v1/secrets` | SyncedSecrets with source, target, key counts, last sync, synced provider versions, rollout strategy and readiness. Never values |
+| `/api/v1/credentials` | Credentials, worst verdict first, with `origin` (`rotaseer` or `eso`) and `rotationState`. Also accepts `verdict` |
+| `/api/v1/credentials/{id}` | One credential with its bindings, consumers, producers and plan |
+| `/api/v1/credentials/{id}/plan` | The rotation plan: verdict, reasons, notes, steps, max stale window |
+| `/api/v1/credentials/{id}/rotation` | The latest rotation with a proof per consumer, or `null` when none was seen |
+| `/api/v1/externalsecrets` | ExternalSecret inventory and sync evidence, the ESO import view |
+| `/api/v1/externalsecrets/{namespace}/{name}` | One ExternalSecret, its dependencies and findings |
+| `/api/v1/workloads` | Supported workloads and their Secret references |
+| `/api/v1/findings` | Findings with evidence and confidence. Also accepts `severity` |
+| `/api/v1/dependencies/{namespace}/{externalsecret}` | Workloads mapped to an ExternalSecret target Secret |
+| `/api/v1/settings` | Namespace scope, Rotaseer and ESO capability, supported resources, and which features are connected |
 
 ## Status
 
-Works now:
+This is early software. Here is what has been tested and where.
 
-- Credential inventory grouped across namespaces, from `remoteRef`, `dataFrom`, ClusterExternalSecrets and PushSecrets.
-- A rotation plan per credential with a verdict (SAFE, NEEDS_STEPS, BLOCKED, UNKNOWN) and ordered commands for a human to run.
-- Live verification. Rotaseer watches ESO `Updated` events, detects a rotation from them, and grades each consumer from pod start times, rollout status and Reloader annotations. Without AWS the provider version is unknown, and app checks are not called, so live grades stop at B. The demo shows the full A to D story.
-- The older ExternalSecret, workload, findings and dependency API endpoints. The dashboard no longer shows them.
+| Part | Tested with |
+| --- | --- |
+| Controller, CRDs and chart RBAC | Unit tests, and a live run on a temporary k3d cluster with the fake provider: first sync, version change, rollout Auto restart, force sync, repair of a deleted Secret, an unmanaged Secret left alone, and `kubectl auth can-i` checks for both ServiceAccounts |
+| AWS, Azure, Vault and GCP providers | Fake HTTP servers and fake transports only. None has been run against the real service yet |
+| Vault end to end | Not run yet. The plan is a Vault dev server on k3d |
+| CLI | Unit tests, and the commands in this README run by hand |
+| `rotaseer convert eso` | Golden files for AWS, Vault, GCP, Azure, fake, ClusterExternalSecret and `dataFrom` |
+| Server, plan and verifier | Unit tests and the demo fixture |
+| Dashboard | Vitest unit tests (69), run with and without `VITE_DEMO_MODE`, and the production build |
 
-Comes next: AWS metadata with GetSecretValue denied, persistence, then signed receipts. See [docs/decision.md](docs/decision.md) for why and in what order.
+Known gaps:
+
+- A deleted or edited managed Secret is repaired on the next sync, not at once, because the controller does not watch Secrets.
+- Providers are rebuilt on each sync, so AWS STS calls happen every time. Vault logins are reused per source until two thirds of the token lease have passed.
+- Vault has no custom CA or Enterprise namespace setting. GCP has no regional endpoints, and no namespaced workload identity.
+- The server keeps rotations in memory. A restart clears them.
+- The old findings endpoint still reports Secrets managed by Rotaseer as `external-secret-not-discovered`.
 
 ## Run locally
 
-You need Go 1.26, Node.js 24 and a kubeconfig that can list the resources in [docs/threat-model.md](docs/threat-model.md).
+You need Go 1.26 and Node.js 24.
 
 ```sh
 go test ./...
-go run ./cmd/credential-rotation-readiness --kubeconfig "$HOME/.kube/config" --context my-cluster --namespaces default,payments
+go run ./cmd/rotaseer controller --context my-cluster --namespaces checkout,payments --auth-namespace rotaseer
+go run ./cmd/rotaseer server --context my-cluster --namespaces checkout,payments
 ```
 
-`--context` picks a kubeconfig context. Without it the current context is used. Run with `--help` to see every flag.
+The controller needs the CRDs from `deploy/helm/rotaseer/crds` in the cluster. Always pass `--context`. Without it the current kubeconfig context is used. Every command has `--help`.
 
-The default namespace is `default`. Rotaseer never expands to all namespaces, so list every one you want.
-
-In a second terminal, start the dashboard. Vite proxies `/api` to `127.0.0.1:8080`.
+In another terminal, start the dashboard. Vite proxies `/api` to `127.0.0.1:8080`.
 
 ```sh
 cd frontend
@@ -55,55 +276,13 @@ npm ci
 npm run dev
 ```
 
-To run the full Kind + ESO smoke test, you need Docker, kind v0.33 or newer, kubectl, Helm, curl and jq. It creates a temporary cluster, checks the API and deletes the cluster.
-
-```sh
-bash scripts/kind-integration.sh
-```
-
-To rebuild the demo data after changing the plan rules or the verifier:
+To rebuild the demo data after changing the plan rules, the verifier, the CLI or the converter:
 
 ```sh
 go run ./cmd/demo-fixture -out frontend/src/demo/fixture.json
 ```
 
-On Windows with Docker Desktop, `./scripts/demo.ps1` creates the Kind cluster, installs ESO and the sample, and starts a port-forward to `http://127.0.0.1:8080`. Run `./scripts/demo.ps1 stop` to clean up, and add `-DeleteCluster` to remove the cluster.
-
-## Helm install
-
-```sh
-docker build -t rotaseer:0.1.0 .
-helm upgrade --install crr deploy/helm/credential-rotation-readiness \
-  --namespace crr-system --create-namespace \
-  --set image.repository=rotaseer \
-  --set image.tag=0.1.0 \
-  --set namespaces[0]=demo
-```
-
-The chart creates a Role with `list` in each listed namespace, plus `list` and `watch` on `events`, a ClusterRole for cluster-scoped ESO resources and a ClusterIP Service. The service has no authentication. Reach it with `kubectl port-forward` or another private path.
-
-## API
-
-All endpoints are GET only. List endpoints accept `search` (up to 100 characters), `namespace`, `limit` (1 to 200) and `offset`.
-
-| Endpoint | Returns |
-| --- | --- |
-| `/api/v1/health` | Collection state, last attempt and success, ESO capability |
-| `/api/v1/overview` | Counts, sync states, finding totals, recent changes |
-| `/api/v1/credentials` | Credentials, worst verdict first, with `rotationState` (empty when no rotation was seen). Also accepts `verdict` |
-| `/api/v1/credentials/{id}` | One credential with its bindings, consumers, producers and plan |
-| `/api/v1/credentials/{id}/plan` | The rotation plan: verdict, reasons, notes, steps, max stale window |
-| `/api/v1/credentials/{id}/rotation` | The latest live rotation with a proof per consumer, or `null` when none was seen |
-| `/api/v1/externalsecrets` | ExternalSecret inventory and sync evidence |
-| `/api/v1/externalsecrets/{namespace}/{name}` | One ExternalSecret, its dependencies and findings |
-| `/api/v1/workloads` | Supported workloads and their Secret references |
-| `/api/v1/findings` | Findings with evidence and confidence. Also accepts `severity` |
-| `/api/v1/dependencies/{namespace}/{externalsecret}` | Workloads mapped to an ExternalSecret target Secret |
-| `/api/v1/settings` | Namespace scope, ESO capability, supported resources, and which features are connected |
-
-## Security boundary
-
-Rotaseer only uses the `list` verb, plus `watch` on events, and has no access to Kubernetes Secrets. It keeps a small allowlist of fields in memory and drops the raw objects. Kubernetes returns whole objects, so a credential written as a literal in a workload or ESO template still reaches the process, even though it is never kept or returned. When AWS is connected, the IAM policy will have an explicit Deny on GetSecretValue and BatchGetSecretValue. See [SECURITY.md](SECURITY.md) and [docs/threat-model.md](docs/threat-model.md).
+The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How the demo is published
 
@@ -111,9 +290,12 @@ This repo is private and the org is on GitHub Free, which has no Pages for priva
 
 ## Docs
 
-- [docs/decision.md](docs/decision.md): the product decision and build spec.
-- [docs/architecture.md](docs/architecture.md): data model, plan rules, verifier, what is next.
-- [docs/threat-model.md](docs/threat-model.md): permissions, threats and the planned IAM policy.
-- [docs/research](docs/research/README.md): the raw research behind the decision.
+- [docs/architecture.md](docs/architecture.md): components, CRDs, sync, rollout, plan rules, verification and the ESO import view.
+- [docs/cli.md](docs/cli.md): CLI commands and the encrypted file format.
+- [docs/threat-model.md](docs/threat-model.md): what the controller, server and CLI can reach, and the risks.
+- [docs/decision.md](docs/decision.md): the product decisions, newest first.
+- [docs/trial-2026-11-02.md](docs/trial-2026-11-02.md): the day-30 trial against ESO and External Secrets Inc.
+- [docs/research](docs/research/README.md): the raw research behind the first decision.
 - [docs/reference](docs/reference/README.md): the original proposal, kept for history.
+- [docs/brand](docs/brand/README.md): logo files and colors.
 - [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

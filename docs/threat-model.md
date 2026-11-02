@@ -1,104 +1,151 @@
 # Threat model
 
-Scope: the read-only Rotaseer service in one cluster, as built now, plus the planned AWS metadata access. See [architecture.md](architecture.md) for the data flow.
+Scope: Rotaseer as built now, in one cluster. That is the sync controller, the server with the dashboard, and the CLI. See [architecture.md](architecture.md) for the data flow.
+
+## What changed
+
+The first version of Rotaseer never read a secret value and had no write access. That was its main trust argument. It no longer holds.
+
+- The controller now reads every value it syncs from the providers, and writes Kubernetes Secrets.
+- It holds cloud credentials, or can mint ServiceAccount tokens that are exchanged for them.
+- With rollout Auto it can restart workloads.
+
+The read-only promise now applies to the server only. A team that adopts Rotaseer gives it the same trust it gives ESO today. The rest of this document says where that trust sits and how it is limited.
 
 ## Security goals
 
-- Never read Kubernetes Secret objects or secret values.
-- Never write Kubernetes resources, restart workloads, rotate or revoke credentials.
-- Never return, log or persist secret values or raw Kubernetes objects.
-- Use namespace-scoped permissions wherever the resource is namespaced.
-- Keep sync, propagation, restart and app evidence separate, and show grades instead of a green tick.
-- Send no telemetry.
+- Only the controller reads values and writes Secrets. The server never does.
+- The controller writes only Secrets it owns, and only in the listed namespaces.
+- Values and hashes of values never go into status, annotations, events, logs or the API.
+- Every permission is namespace scoped where the resource is namespaced, and every namespace is listed by hand.
+- Sync, restart and app evidence stay separate, and consumers get grades instead of a green tick.
+- Plans print commands and never run them.
+- No telemetry.
 
 ## Assets
 
-| Asset | Class | Handling |
-|---|---|---|
-| Secret values in Kubernetes Secrets | Highly sensitive | No `secrets` RBAC and no API calls |
-| Secret values in AWS Secrets Manager | Highly sensitive | Not connected now. When it is, the IAM policy denies GetSecretValue |
-| ESO references, store identity, sync status | Sensitive metadata | Allowlisted fields, in-memory snapshot only |
-| Workload names, references, pod start times | Sensitive operational metadata | Configured namespaces only, normalized types |
-| Findings, plans and change history | Sensitive operational metadata | In memory, bounded, cleared on restart |
-| Kubernetes API credentials | Highly sensitive | Service account or local kubeconfig, never logged or returned |
+| Asset | Class | Where it lives | Handling |
+|---|---|---|---|
+| Secret values in providers | Highly sensitive | AWS SM, Azure KV, Vault, GCP SM | Read by the controller only |
+| Secret values in Kubernetes Secrets | Highly sensitive | Managed Secrets | Written by the controller. Read by workloads and anyone with Secret RBAC |
+| Provider credentials | Highly sensitive | Auth Secrets, ServiceAccount tokens, the controller's own cloud identity | Read by the controller at sync time, never cached across syncs, never logged |
+| Values in memory | Highly sensitive | Controller process | Held for one sync, compared in memory, then dropped |
+| Plaintext of encrypted files | Highly sensitive | The user's machine | `decrypt` prints to stdout. `edit` uses a 0600 temp file |
+| age identities | Highly sensitive | The user's machine or CI | Created with mode 0600 by `keygen -o` |
+| Version ids, remote keys, source locations | Sensitive metadata | CRD status, annotations, events, API | Shown to the server and in the dashboard |
+| Workload names, references, pod start times | Sensitive operational metadata | Server snapshot | Listed namespaces only, in memory |
 
 ## Trust boundaries
 
 ```mermaid
 flowchart LR
   User[Browser]
-  UI[Rotaseer UI and API]
-  SA[Service account]
-  API[Kubernetes API]
-  AWS[AWS Secrets Manager metadata, planned]
+  Dev[CLI user]
+  V[rotaseer server]
+  C[rotaseer controller]
+  K8s[Kubernetes API]
+  P[Cloud providers]
+  F[Encrypted files]
 
-  User --> UI --> SA --> API
-  UI -.-> AWS
+  User --> V -->|get, list, watch, no Secrets| K8s
+  C -->|Secrets get, create, update, patch| K8s
+  C -->|values| P
+  Dev -->|put, get-versions| P
+  Dev --> F
 ```
 
-The Kubernetes API is the source of truth. Rotaseer receives full authorized objects and reduces them to allowlisted fields before they reach the snapshot or the API. There is no user authentication, so anyone who can reach the service can read the metadata.
+The controller and the server run from the same image, in separate Deployments with separate ServiceAccounts. A bug in the server cannot use the controller's RBAC, and a compromised server pod cannot read Secrets.
+
+## Blast radius
+
+If the controller pod or its ServiceAccount token is compromised, the attacker can:
+
+- Read every value that any source in the cluster can reach, through the cloud identities and auth Secrets the sources name. For a ClusterSecretSource that falls back to the controller's own cloud identity, that is everything the identity can read.
+- Read and overwrite any Secret by name in the listed namespaces. RBAC grants `get` and `update` on all Secrets there, not only managed ones. The ownership check is in code, not in RBAC.
+- Read auth Secrets by name in the controller namespace.
+- Mint ServiceAccount tokens for any ServiceAccount in the listed namespaces and the controller namespace, when `controller.serviceAccountTokens` is on.
+- Patch Deployments, StatefulSets and DaemonSets in the listed namespaces, when `controller.rollout.auto` is on. The code only sets one pod template annotation, but RBAC `patch` allows any field, including the image.
+
+It cannot list or watch Secrets, so it has to know or guess names. It has no access outside the listed namespaces, except the ClusterSecretSource objects and its own namespace.
+
+If the server pod is compromised, the attacker gets what the dashboard shows: names, references, version ids, pod times and plans in the listed namespaces. Kubernetes returns whole objects on `list`, so any literal written in a workload env or an ESO template also reaches the server process.
+
+## Kubernetes permissions
+
+Rendered from the chart and checked by `scripts/check-chart-rbac.sh` in CI.
+
+**Controller, Role in each listed namespace:**
+
+- core `secrets`: `get`, `create`, `update`, `patch`
+- `rotaseer.io` `syncedsecrets` and `secretsources`: `get`, `list`, `watch`. Their `/status`: `get`, `update`, `patch`
+- `events.k8s.io` `events`: `create`, `patch`
+- With `controller.serviceAccountTokens=true` (default): core `serviceaccounts` `get`, and `serviceaccounts/token` `create`
+- With `controller.rollout.auto=true` (default): `apps` `deployments`, `statefulsets`, `daemonsets`: `list`, `patch`
+
+**Controller, Role in the release namespace:** `secrets` `get` (ClusterSecretSource auth), the optional token rules, `coordination.k8s.io` `leases` `get`, `create`, `update`, and core `events` `create`, `patch` for leader election.
+
+**Controller, ClusterRole:** `clustersecretsources` `get`, `list`, `watch`, and their `/status`.
+
+**Server, Role in each listed namespace:** `list` on ESO objects, apps workloads, replicasets, jobs, cronjobs and pods; `list` and `watch` on core `events`; `get`, `list` and `watch` on `syncedsecrets` and `secretsources`.
+
+**Server, ClusterRole:** `list` on ESO cluster objects; `get`, `list`, `watch` on `clustersecretsources`.
+
+The check fails the build on:
+
+- wildcards and non-resource URLs;
+- Secret `list` or `watch` for anyone, and Secrets in any ClusterRole;
+- any controller verb outside its allow list;
+- any server verb other than `get`, `list` or `watch`, and any server rule on Secrets;
+- a binding that gives a role to the ServiceAccount of the other component.
 
 ## Threats and controls
 
 | Threat | Controls | Residual risk |
 |---|---|---|
-| Too much Kubernetes access exposes Secret values | No `secrets` rule, `list` only plus `watch` on `events`, no writes, namespace Roles. CI fails the build if the chart grants `secrets`, a wildcard, any other verb, or `watch` on anything but events | A cluster admin can grant more to the service account |
-| Workload or ESO objects contain inline literals | Only references and status are projected. Raw objects are dropped at once and never cached, logged or returned. From store specs only provider type and AWS region are kept | Kubernetes cannot authorize by field. The bytes still reach the process if they exist |
-| AWS access reads values (planned) | Allow only ListSecrets, DescribeSecret and ListSecretVersionIds. Add an explicit Deny on GetSecretValue and BatchGetSecretValue. Use IRSA or Pod Identity, no static keys | A wider policy attached elsewhere is still blocked by the explicit Deny |
-| API leaks provider errors or config | Condition messages and provider config are not copied. Errors are mapped to generic categories | Names and status still reveal topology |
-| Unauthorized browser access | Binds to localhost by default. The chart uses a ClusterIP Service. No Ingress or LoadBalancer | No authentication. Keep it on a trusted network path |
-| Malformed input | Namespace and name syntax, bounded query parameters, credential ID format checks, generic 400s | Validation is not authorization |
+| Values leak through status, events, annotations or logs | Status and the `rotaseer.io/synced-versions` annotation hold version ids only. `rotaseer.io/pending-change` holds `created` or a time. Change detection is in memory. Provider errors keep a category and fixed text, never the provider's error text. Tests put sentinel values in fake server errors and check they never reach a message | A bug in a future provider can still log too much. Review provider code for this |
+| Hash of a value used to confirm a guess | No hashes are stored anywhere. Providers without versions are compared in memory | None known |
+| The controller overwrites a Secret it does not own | It writes a Secret only when it has the managed-by label and an owner reference to this SyncedSecret. Otherwise `TargetNotOwned` | The check is in code. RBAC still allows `update` on every Secret in a listed namespace |
+| A tenant borrows the controller's cloud identity | A namespaced SecretSource cannot fall back to the controller's default chain (AWS without a role annotation, GCP workload identity). Only a ClusterSecretSource can | Anyone who can create a SyncedSecret in a listed namespace can read any key a ClusterSecretSource reaches. Limit who can create SyncedSecrets, and keep ClusterSecretSource identities narrow |
+| A tenant uses another ServiceAccount's identity | Tokens are minted for ServiceAccounts in the source's own namespace, or in the controller namespace for a ClusterSecretSource. Every token has a fixed provider audience: `sts.amazonaws.com`, `api://AzureADTokenExchange`, or the chart value `controller.vault.audience` (default `vault`). The source cannot change it, so the token is not valid against the Kubernetes API | Anyone who can create a SecretSource in a namespace can mint tokens for any ServiceAccount there and use its cloud or Vault identity. Allow SecretSource creation only to users you would trust with those ServiceAccounts |
+| A source points the controller at another host | Azure `vaultURL` must be https. Vault `server` must be https unless `controller.vault.allowHTTP` is set for dev, and redirects are not followed. GCP keys must be `service_account` with the Google token URL. Vault paths reject `..` and empty segments, and responses are capped at 4 MiB | Vault `server` can still be any https host. A SecretSource author can make the controller send a ServiceAccount token with the Vault audience, or with `tokenSecretRef` any key of any Secret in that namespace, to a host they choose. Allow SecretSource creation only to trusted users |
+| Fake sources hold values in the open | The fake provider keeps values in `spec.provider.fake.data`, and `rotaseer put` to a fake source writes new values there. Use fake sources for demos and tests only | Anyone with `get` on SecretSources or ClusterSecretSources reads those values, and that includes the server ServiceAccount. Discovery drops them, but the bytes reach the process |
+| Vault fills up with tokens | Vault logins are cached per source and reused until two thirds of the lease have passed, or until Vault refuses the token | Each controller restart logs in again for each source. Old tokens live until their TTL ends |
+| Rollout Auto restarts the wrong workloads | Only Deployments, StatefulSets and DaemonSets in the same namespace that read the target Secret, and only after a value change | A value change restarts every consumer at once. Use `Manual` where that is not acceptable |
+| Too much access for the server | No Secret RBAC, read verbs only, separate ServiceAccount. CI enforces it | A cluster admin can grant more by hand |
+| Inline literals reach the server | Only references and status are projected. Raw objects are dropped at once | Kubernetes cannot authorize by field. The bytes still reach the process |
+| Unauthorized dashboard access | Binds to localhost by default. The chart uses a ClusterIP Service, no Ingress or LoadBalancer | No authentication. Anyone who reaches it reads the metadata |
+| Plan commands run by mistake | Commands are printed, never run | A human can still run the wrong command |
+| False confidence in a rotation | Exact versions per SyncedSecret, grades A to D, retire only as a recommendation | Readers outside the listed namespaces are not seen |
 | Stale data looks healthy | Collection times, degraded state, last success time | An old snapshot cannot show the current cluster |
-| False confidence in a rotation | Evidence grades A to D, weak sync labelled weak, retire only as a recommendation with blockers listed | Users can still overread the dashboard |
-| Plan commands run by mistake | Commands are printed, never executed. The default install has no write permission | A human can still run the wrong command |
 
-## Kubernetes permissions
+## CLI and the encrypted file format
 
-Namespace Role in each configured namespace:
+The format is in [cli.md](cli.md#file-format).
 
-- `external-secrets.io`: `externalsecrets`, `secretstores`, `pushsecrets`, `list`
-- `apps`: `deployments`, `statefulsets`, `daemonsets`, `replicasets`, `list`
-- `batch`: `jobs`, `cronjobs`, `list`
-- core: `pods`, `list`
-- core: `events`, `list` and `watch`, in a rule of its own. Rotaseer keeps only the time of the latest ESO `Updated` event per ExternalSecret. Event messages can carry provider errors, so they are never kept.
+| Threat | Controls | Residual risk |
+|---|---|---|
+| Ciphertext is changed, moved to another key, or a value is removed or added | Each value is sealed with AES-256-GCM and its key path and type as additional data. An HMAC-SHA256 over every value, the path, kind and length of every map and list, every null, the settings and the recipient list is checked before any output. So an added `null`, `{}`, `[]` or trailing `- {}` fails too | None known |
+| A recipient is swapped so that `edit` encrypts to an attacker | The recipient list is covered by the MAC, so the swap fails the check | Someone with a valid identity can still add a recipient and write a new MAC. Review recipient changes in git |
+| Plaintext injected into a file encrypted with `--encrypted-regex` | Decrypt rejects a plaintext value under a key that should be encrypted. The MAC covers plaintext fields | None known |
+| Value length leaks | None. Ciphertext length follows plaintext length, as with sops | Lengths are visible |
+| Plaintext left on disk by `edit` | Private temp folder, 0600 file, filled with zeros and removed, editor stopped on a terminate signal | Editor swap and backup files, filesystem and SSD copies, and SIGKILL are out of reach |
+| `put` reads the cluster with the user's kubeconfig | The client is built only when a source by name or an auth Secret needs it. Values are never printed | The user's own RBAC applies |
+| An encrypted manifest is applied as is | The top-level `rotaseer` block makes it an invalid Secret | Decrypt before `kubectl apply` |
 
-ClusterRole, `list` only: `external-secrets.io` `clustersecretstores` and `clusterexternalsecrets`.
+## The demo key is public
 
-Not granted: `secrets`, `configmaps`, `nodes`, `serviceaccounts`, `get`, `watch` on anything but events, and every write verb. `scripts/check-chart-rbac.sh` checks this on the rendered chart in CI.
+The demo fixture contains an age identity (`AGE-SECRET-KEY-1RLPH...`) and its recipient, so the demo can show encrypt and decrypt with real code. That identity is public. Never use it, or the demo recipient, for real data. Anything encrypted to it can be read by anyone.
 
-## Planned IAM policy
+## Assumptions
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "secretsmanager:ListSecrets",
-        "secretsmanager:DescribeSecret",
-        "secretsmanager:ListSecretVersionIds"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Deny",
-      "Action": [
-        "secretsmanager:GetSecretValue",
-        "secretsmanager:BatchGetSecretValue"
-      ],
-      "Resource": "*"
-    }
-  ]
-}
-```
-
-## Assumption
-
-Credentials in configured namespaces are referenced through Secrets, not written as literals in workload env values or ESO templates. Kubernetes returns whole objects, so the collector cannot stop those bytes from reaching it. If that is not acceptable, do not grant these permissions until namespace policy enforces it.
+- Only trusted users can create SecretSources, ClusterSecretSources and SyncedSecrets in the listed namespaces.
+- Credentials in listed namespaces are referenced through Secrets, not written as literals in workload env values or ESO templates.
+- The cloud identities used by sources are scoped to the keys they need.
+- None of the cloud providers has been run against the real service yet. The error mapping and the auth flows are tested against fakes only.
 
 ## Checks
 
-- CI greps the rendered chart for `secrets` and for any verb other than `list`.
-- Tests put sentinel values in ignored fields and check they never reach the snapshot or the findings.
-- The Kind smoke test checks that no provider value appears in any response.
+- CI renders the chart and runs `scripts/check-chart-rbac.sh`.
+- Provider tests put the word `s3cr3t` in fake server errors and check it never reaches a message.
+- Server tests put sentinel values in ignored fields and check they never reach the snapshot or the API.
+- The k3d run checked that no value appeared in events, status or logs, and used `kubectl auth can-i` to confirm the controller cannot list Secrets and the server cannot get them.

@@ -4,6 +4,19 @@ Date: 2026-11-02. This document is built from the research dossier (competitors,
 
 ---
 
+## Update 2026-11-02 (later): direction changed
+
+The owner chose to build Rotaseer as a full replacement for External Secrets Operator, with its own sync controller, a dashboard and a CLI that encrypts files locally. This goes against the research recommendation, which was a narrow, read-only tool next to ESO and a paid audit. The rotation plan, the verifier with grades A to D, the resource map, the brand and the demo approach stay. The current design is in [architecture.md](architecture.md) and [threat-model.md](threat-model.md).
+
+The main risks the research named for this direction:
+
+- ESO is free, Apache-2.0, a CNCF project and actively maintained, with about 6.9k GitHub stars and a list of known adopters. Teams have little reason to switch a working sync engine.
+- A funded company, External Secrets Inc., tried to sell a superset of ESO and wound down on 2025-11-28, about two years in. See [trial-2026-11-02.md](trial-2026-11-02.md).
+- Rotaseer now reads secret values and writes Kubernetes Secrets. The trust position of the first plan, never reading a value, no longer holds, and buyers will review it as they review ESO.
+- Each provider has to be kept working as cloud APIs, SDKs and auth methods change. ESO spreads that load across many maintainers.
+
+The sections below are kept as history. Where they conflict with this update, this update applies.
+
 ## Update 2026-11-02: day-30 trial done
 
 External Secrets Inc. wound down on 2025-11-28. Its product can no longer be installed, its code is MIT on GitHub, and none of the consumer tracking was merged into ESO. Their consumer tracking also read and hashed secret values and only covered their own pushes. Details in [trial-2026-11-02.md](trial-2026-11-02.md).
