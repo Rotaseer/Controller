@@ -227,6 +227,10 @@ func workloads(bindings []model.Binding) []workload {
 	return result
 }
 
+// restartSkew covers the gap between the change time the controller stamps on
+// restarted-at, in whole seconds, and the sync time it records after it.
+const restartSkew = 5 * time.Second
+
 func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.ConsumerProof {
 	obs := in.Consumers[w.ref]
 	observedAt := obs.ObservedAt
@@ -265,7 +269,7 @@ func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.Con
 	} else {
 		proof.Evidence = append(proof.Evidence, "Secret updated at "+stamp(syncAt)+".")
 	}
-	if obs.RestartedAt != nil && !obs.RestartedAt.Before(syncAt) {
+	if obs.RestartedAt != nil && !obs.RestartedAt.Before(syncAt.Add(-restartSkew)) {
 		proof.Evidence = append(proof.Evidence, "Rotaseer restarted it at "+stamp(*obs.RestartedAt)+".")
 	}
 

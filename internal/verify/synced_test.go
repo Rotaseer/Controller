@@ -72,6 +72,23 @@ func TestSyncedUsesExactVersions(t *testing.T) {
 	}
 }
 
+// The controller stamps restarted-at with the change time in whole seconds,
+// a moment before it records the sync time with more precision.
+func TestSyncedCountsTheControllerRestartAcrossClockPrecision(t *testing.T) {
+	syncedAt := t0.Add(40*time.Second + 600*time.Millisecond)
+	credential := rotaseerCredential(syncedBinding(checkoutSS, "v2", syncedAt, "v1", checkoutWL))
+	consumers := map[model.ObjectRef]Observation{
+		checkoutWL: {OldestReadyPodStart: ptr(t0.Add(90 * time.Second)), RolloutComplete: true, RestartedAt: ptr(t0.Add(40 * time.Second))},
+	}
+	rotation := Synced(credential, consumers, 0, t0.Add(5*time.Minute))
+	if rotation == nil || len(rotation.Consumers) != 1 {
+		t.Fatalf("expected one consumer proof, got %#v", rotation)
+	}
+	if evidence := strings.Join(rotation.Consumers[0].Evidence, " "); !strings.Contains(evidence, "Rotaseer restarted it at") {
+		t.Fatalf("the controller restart is missing from the evidence: %s", evidence)
+	}
+}
+
 func TestSyncedRetireNeedsNoAccessData(t *testing.T) {
 	credential := rotaseerCredential(
 		syncedBinding(checkoutSS, "v2", t0.Add(40*time.Second), "v1", checkoutWL),
