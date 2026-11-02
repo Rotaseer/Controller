@@ -2,7 +2,7 @@
 
 **Stage:** 1  technical design  
 **Date:** 2 November 2026  
-**Status:** Proposal for review; application code has not been started.
+**Status:** Stages 23 implemented; Docker, Helm, and Kind/ESO demo configuration added. Live Kind/ESO validation remains pending because this workspace has no Docker runtime.
 
 ## 1. Product interpretation
 
@@ -60,7 +60,7 @@ flowchart LR
 
 - Go service using `client-go`: typed Kubernetes clients for built-in workload APIs, and a dynamic client for ESO custom resources so versioned fields can be read without returning raw custom objects.
 - A periodic collector lists only configured namespaces for namespaced objects and the required cluster-scoped ESO stores. It projects resources immediately into explicit internal types. It does not retain raw resource objects in a shared informer cache.
-- The last normalized snapshot, resource fingerprints, and a bounded recent-change list live in process memory only. A process restart clears the event history. No PostgreSQL, Redis, or other persistence is needed for the live POC.
+- The last normalized snapshot, fingerprints of normalized resources, and a bounded 50-entry recent-change list live in process memory only. A process restart clears the event history. No PostgreSQL, Redis, or other persistence is needed for the live POC.
 - The collector uses timeouts and publishes a new snapshot only after a successful collection pass. On collection errors, the API reports the last successful observation time and a degraded state instead of silently presenting stale data as current.
 - Structured logs contain operation, resource kind/name/namespace, and error category only. Never log raw Kubernetes objects, raw provider condition messages, request/response bodies, or environment variable values.
 
@@ -118,7 +118,7 @@ Supported workload sources:
 
 A Secrets Store CSI Driver `SecretProviderClass` is a separate integration and will be reported as unsupported/unmapped in this POC. It is not treated as an ESO target. Direct references without a discovered ExternalSecret remain visible as workload dependencies with an ExternalSecret not discovered finding. Relationships are never inferred across namespaces.
 
-For ClusterSecretStore eligibility, names and regex conditions can be evaluated from configured namespace names. A label-selector condition cannot be fully evaluated unless namespace labels are also permitted; where that permission is not enabled, eligibility is explicitly not evaluated.
+The current POC does not evaluate ClusterSecretStore namespace eligibility conditions or selectors. It reports discovered ClusterSecretStores and validates store references by kind/name only; namespace-selector evaluation is a later enhancement.
 
 ## 6. Rotation evidence and rules
 
@@ -161,16 +161,17 @@ All routes are read-only `GET` endpoints. Responses use POC DTOs and never conta
 | `GET /api/v1/workloads` | Supported workloads and normalized Secret references. |
 | `GET /api/v1/findings` | Searchable/filterable findings with evidence and confidence. |
 | `GET /api/v1/dependencies/{namespace}/{externalsecret}` | Nodes and edges for a selected ExternalSecret. |
+| `GET /api/v1/settings` | Namespace scope, ESO capability, supported resources, and read-only permission posture. |
 
 Inputs are validated as Kubernetes names/namespaces; malformed input receives a generic 400. Errors shown to the browser are categorized and do not include raw API payloads or provider condition messages.
 
 ## 8. Permissions and data handling
 
-The service will use a dedicated service account and read-only `get/list/watch` permissions only:
+The service uses a dedicated service account and `list` permissions only because the first collector polls on a timer:
 
 - In configured namespaces: ESO `externalsecrets`, `secretstores`; `apps` deployments, statefulsets, daemonsets, replicasets; `batch` jobs and cronjobs; core Pods.
 - Cluster-wide: ESO `clustersecretstores` only.
-- No `secrets` permission, no write verbs, no events permission, no AWS identity, and no cluster-admin.
+- No `secrets` permission, no `get` or `watch` verbs, no write verbs, no events permission, no AWS identity, and no cluster-admin.
 
 A local demo can install ESO's documented Fake provider, which returns static configured values and requires no external account: [ESO v2.14.0 Fake provider](https://external-secrets.io/v2.14.0/provider/fake/). The sample application will consume a Secret via references; The POC will never read that generated Secret.
 

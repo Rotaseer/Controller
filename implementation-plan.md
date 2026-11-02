@@ -1,7 +1,7 @@
 # Credential Rotation Readiness POC  Implementation Plan
 
 **Date:** 2 November 2026  
-**Current stage:** Stage 1 design prepared. No application code has been written.
+**Current stage:** Stages 23 implemented; Helm, container, Kind/ESO fixtures, and CI added. Live cluster integration remains to be verified.
 
 ## 1. Stage 1 findings
 
@@ -55,7 +55,9 @@ credential-rotation-readiness/
 6. Implement GET-only API routes and safe response DTOs. Add generic error mapping, request validation, collection freshness, and degraded-state reporting.
 7. Add unit tests for each reference type, graph edge, ESO condition, refresh-policy case, namespace boundary, confidence/severity, and sanitized output.
 
-### Stage 3  React dashboard
+**Implemented:** Go module/configuration, scoped typed and dynamic clients, workload Secret-reference extraction, namespaced graph, findings, normalized REST GET routes, in-memory change history, and unit tests. The React dashboard, frontend tests, static UI serving, Helm chart, multi-stage Dockerfile, fake-provider sample, Kind configuration, and CI workflow are also present. Helm RBAC uses namespaced list-only Roles plus a minimal cluster-scoped ClusterSecretStore reader. The real Kind/ESO smoke test is defined but has not run in this workspace.
+
+### Stage 3  React dashboard (implemented locally)
 
 1. Build the shell and responsive navigation in the navy, blue, and purple visual direction.
 2. Add Overview, Secrets inventory/details, Workloads, Findings, and Settings pages.
@@ -63,7 +65,7 @@ credential-rotation-readiness/
 4. Add loading, empty, partial-data, unsupported-ESO, stale-snapshot, and API-error states.
 5. Add frontend tests for severity filters, evidence-stage labels, and the unverified application/authentication states.
 
-### Stage 4  local deployment and real ESO demo
+### Stage 4  local deployment and real ESO demo (configuration implemented; runtime validation pending)
 
 1. Add a pinned Kind cluster configuration matching the chosen ESO support target.
 2. Install ESO chart/image v2.14.0 with CRDs; inspect served API versions, CRD scopes, status subresources, and schema fields using Kubernetes API discovery and the installed OpenAPI schema.
@@ -93,7 +95,7 @@ The backend owns normalized DTOs for `ExternalSecret`, `Store`, `Workload`, `Dep
 - `make port-forward`: expose the Helm service locally for the deployed demo.
 - `make test`, `make lint`, `make integration`: validate the backend, frontend, and full flow.
 
-These commands are proposed and will be implemented and verified in the corresponding stages.
+The repository currently provides a Windows interactive demo script, a Linux/CI Kind + ESO smoke test, and a Makefile for backend/frontend/chart/image checks.
 
 ## 6. Stage 1 exit criteria
 
@@ -103,8 +105,8 @@ These commands are proposed and will be implemented and verified in the correspo
 - Security limitations, assumptions, and non-goals are explicit.
 - Main application implementation remains unstarted, as requested.
 
-## 7. Decisions needed before Stage 2
+## 7. Decisions and assumptions for Stage 2
 
-1. Confirm the inline-value assumption: may the POC proceed on the condition that configured namespaces do not place credentials directly in Pod env literals or ESO template literals, while the POC never requests core Secret objects and never returns/logs/persists those fields?
-2. Confirm the v2.14.0 ESO / Kubernetes 1.37 local demo target, or specify the version you intend to use for Kind.
-3. GitHub setup is not needed for these Stage 1 documents. The workspace has no Git repository; it can be initialized and connected when implementation begins.
+1. **Security assumption for this POC:** configured namespaces do not put credentials directly in workload environment literals or ESO templates. The collector projects only selected fields, never requests core Secret objects, and never logs or returns those literals. Kubernetes still transmits the full authorized workload/ESO objects to the process; this is not a guarantee that such bytes never enter memory.
+2. **Version target selected:** ESO v2.14.0 with Kubernetes 1.37, matching ESO's versioned support table. Stage 4 will inspect the installed CRDs in Kind.
+3. **Repository:** Stage 1 planning files are already in the RiseAgain Digital repository. Implementation will be added in reviewable increments.

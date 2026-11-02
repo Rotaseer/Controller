@@ -2,7 +2,7 @@
 
 **Date:** 2 November 2026  
 **Scope:** Read-only local/Kind POC for ESO and Kubernetes workload discovery.  
-**Status:** Initial design; update alongside implementation and security review.
+**Status:** Initial threat model for the implemented read-only POC; controls still require live cluster verification.
 
 ## 1. Security goals
 
@@ -61,7 +61,7 @@ The cluster API is the source of truth. The POC receives full authorized resourc
 
 ## 5. Kubernetes permissions
 
-Expected verbs are `get`, `list`, and `watch` only:
+The initial polling collector needs `list` only:
 
 - `external-secrets.io`: `externalsecrets`, `secretstores` in configured namespaces.
 - `external-secrets.io`: `clustersecretstores` cluster-wide.
@@ -69,7 +69,7 @@ Expected verbs are `get`, `list`, and `watch` only:
 - `batch`: `jobs`, `cronjobs` in configured namespaces.
 - Core API: `pods` in configured namespaces.
 
-Explicitly absent: `secrets`, `configmaps`, `events`, `nodes`, `serviceaccounts`, and all write verbs. Namespace label reads are not included by default; ClusterSecretStore label-selector eligibility is shown as not evaluated unless a later design grants namespace metadata access.
+Explicitly absent: `secrets`, `configmaps`, `events`, `nodes`, `serviceaccounts`, `get`, `watch`, and all write verbs. Namespace label reads are not included by default; ClusterSecretStore label-selector eligibility is shown as not evaluated unless a later design grants namespace metadata access.
 
 ## 6. Assumptions and open security decision
 
