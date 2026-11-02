@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   GRADES, formatDay, formatTime, onRotation, readableTimes, readsAs, refName, rotationState,
   statusLabel, stepLabel, verdictAnswer, verdictLabel, verdictTone,
 } from "./format";
 import { Id } from "./Id";
+import { ResourceMap } from "./ResourceMap";
+import { buildResourceMap, consumerAnchor } from "./mapData";
 import type { Binding, Credential, Rotation, Settings } from "./types";
 
 interface Props {
@@ -31,7 +33,7 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
 function Command({ text }: { text: string }) {
   return (
     <div className="command">
-      <pre><code>{text}</code></pre>
+      <pre tabIndex={0} aria-label="Command"><code>{text}</code></pre>
       <CopyButton text={text} />
     </div>
   );
@@ -59,8 +61,18 @@ function download(name: string, body: string) {
   URL.revokeObjectURL(url);
 }
 
-function scrollTo(id: string) {
-  document.getElementById(id)?.scrollIntoView({ block: "start" });
+function scrollTo(id: string, focus = false) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  target.scrollIntoView?.({ block: "start" });
+  if (focus) target.focus({ preventScroll: true });
+}
+
+export const OLD_VERSION_PLACEHOLDER = "<old-version-id>";
+
+// Without AWS metadata the old version is unknown, so the placeholder stays for the human to fill in.
+export function retireCommandFor(command: string, oldVersion: string): string {
+  return oldVersion ? command.replace(OLD_VERSION_PLACEHOLDER, oldVersion) : command;
 }
 
 export function CredentialPage({ credential, rotation, settings, demo, now }: Props) {
@@ -71,7 +83,9 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
   const parents = [...new Set(credential.bindings.flatMap((binding) => (binding.parent ? [binding.parent.name] : [])))];
   const adopted = rotation?.consumers.filter((proof) => proof.status === "adopted").length ?? 0;
   const retireStep = plan.steps.find((step) => step.kind === "retire");
-  const retireCommand = retireStep && rotation ? retireStep.command.replace("<old-version-id>", rotation.oldVersion) : "";
+  const retireCommand = retireStep && rotation ? retireCommandFor(retireStep.command, rotation.oldVersion) : "";
+  const map = useMemo(() => buildResourceMap(credential, rotation), [credential, rotation]);
+  const anchored = new Set<string>();
   const receipt = rotation ? JSON.stringify(buildReceipt(credential, rotation), null, 2) : "";
 
   const steps = (
@@ -82,11 +96,12 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
           <span className="step-num" aria-hidden="true">{step.order}</span>
           <div className="step-body">
             <h3>
-              <span className="sr-only">Step {step.order}. </span>{stepLabel(step.kind)}{" "}
-              {step.target.kind !== "Credential" && <code>{refName(step.target)}</code>}
+              <span className="sr-only">Step {step.order}. </span>{stepLabel(step.kind)}
+              {step.target.kind !== "Credential" && <span className="step-target"><span className="step-target-kind">{step.target.kind}</span> <code>{refName(step.target)}</code></span>}
+              {step.automatic && <span className="step-auto">Automatic if Reloader runs</span>}
             </h3>
             <p>{step.reason}</p>
-            {step.automatic && <p className="auto-note">Run the command only if Reloader does not restart it.</p>}
+            {step.automatic && <p className="auto-note">Run the command only if verification shows it did not restart.</p>}
             {step.command ? <Command text={step.command} /> : <p className="sub">No exact command for this step. Use your provider tools.</p>}
           </div>
         </li>
@@ -107,7 +122,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         </p>
         <dl className="facts">
           <div><dt>Stale window</dt><dd>{plan.maxStaleWindow || "Not known"}</dd></div>
-          <div><dt>Store</dt><dd><Id text={credential.key.storeRef} /> in <code>{credential.key.region}</code></dd></div>
+          <div><dt>Store</dt><dd><Id text={credential.key.storeRef} />{credential.key.region && <> in <code>{credential.key.region}</code></>}</dd></div>
           <div><dt>Synced by</dt><dd>{credential.bindings.length} {credential.bindings.length === 1 ? "ExternalSecret" : "ExternalSecrets"}{parents.length > 0 && <> from ClusterExternalSecret <code>{parents.join(", ")}</code></>}</dd></div>
           {credential.properties.length > 0 && <div><dt>Properties</dt><dd>{credential.properties.map((property) => <code key={property} className="ns">{property}</code>)}</dd></div>}
         </dl>
@@ -121,6 +136,12 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
         )}
       </header>
 
+      <section id="map" aria-labelledby="map-title">
+        <h2 id="map-title">Resource map</h2>
+        <p className="lede">How the value flows from the store to each workload. Select a workload for details.</p>
+        <ResourceMap map={map} now={now} onSelect={(anchor) => scrollTo(anchor, true)} />
+      </section>
+
       <section id="consumers" aria-labelledby="consumers-title">
         <h2 id="consumers-title">Consumers</h2>
         <p className="lede">{consumers.length} {consumers.length === 1 ? "workload reads" : "workloads read"} this value in {namespaces.size} {namespaces.size === 1 ? "namespace" : "namespaces"}.</p>
@@ -129,8 +150,11 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
             {consumers.map(({ consumer, binding }) => {
               const effect = onRotation(consumer);
               const problems = bindingProblems(binding);
+              const anchor = consumerAnchor(binding, consumer.workload);
+              const first = !anchored.has(anchor);
+              anchored.add(anchor);
               return (
-                <li key={`${refName(binding.externalSecret)}:${refName(consumer.workload)}:${consumer.container ?? ""}`}>
+                <li key={`${refName(binding.externalSecret)}:${refName(consumer.workload)}:${consumer.container ?? ""}`} id={first ? anchor : undefined} tabIndex={first ? -1 : undefined}>
                   <div className="who">
                     <Id strong text={refName(consumer.workload)} />
                     <span className="sub">{consumer.workload.kind}</span>
@@ -167,7 +191,10 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
           <section id="verification" aria-labelledby="verification-title">
             <h2 id="verification-title">Verification</h2>
             <p className="lede">
-              Version <code>{rotation.newVersion.slice(0, 8)}</code> became current at {formatTime(rotation.t0, now)}. Checked at {formatTime(rotation.evaluatedAt, now)}.
+              {rotation.newVersion
+                ? <>Version <code>{rotation.newVersion.slice(0, 8)}</code> became current at {formatTime(rotation.t0, now)}.</>
+                : <>ESO reported the new value at {formatTime(rotation.t0, now)}. The provider version is unknown without AWS metadata.</>}{" "}
+              Checked at {formatTime(rotation.evaluatedAt, now)}.
             </p>
             <ul className="sync-list">
               {rotation.bindings.map((binding) => (
@@ -201,6 +228,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
               <>
                 <p className="retire-yes"><strong>Retire recommended.</strong> Every consumer adopted with grade B or better, the soak time passed, and the old version shows no access after adoption.</p>
                 {retireCommand && <Command text={retireCommand} />}
+                {retireCommand.includes(OLD_VERSION_PLACEHOLDER) && <p className="sub">Replace {OLD_VERSION_PLACEHOLDER} with the previous version id from the provider.</p>}
               </>
             ) : (
               <>
@@ -216,7 +244,7 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
 
           <section id="receipt" aria-labelledby="receipt-title">
             <h2 id="receipt-title">Receipt</h2>
-            <p className="receipt-summary">{rotation.summary}</p>
+            <p className="receipt-summary">{readableTimes(rotation.summary, now)}</p>
             <div className="receipt-actions">
               <button className="button" onClick={() => download(`rotaseer-receipt-${rotation.id}.json`, receipt)}>Download JSON</button>
               <CopyButton text={receipt} label="Copy JSON" />
@@ -228,7 +256,8 @@ export function CredentialPage({ credential, rotation, settings, demo, now }: Pr
       ) : !demo ? (
         <section id="verification" aria-labelledby="verification-title">
           <h2 id="verification-title">Verification</h2>
-          <p className="lede">{settings?.verification?.message ?? "Live verification needs the ESO event watcher, which is not built yet."}</p>
+          <p className="lede">No rotation seen yet. Tracking starts when ESO reports an Updated event for one of these ExternalSecrets.</p>
+          {settings?.verification?.message && <p className="notes">{settings.verification.message}</p>}
         </section>
       ) : null}
     </article>

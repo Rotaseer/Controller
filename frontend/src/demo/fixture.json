@@ -18,7 +18,8 @@
       ],
       "bindingCount": 1,
       "consumerCount": 1,
-      "producerCount": 0
+      "producerCount": 0,
+      "rotationState": ""
     },
     {
       "id": "thtebl3kpt7usqha",
@@ -38,7 +39,8 @@
       ],
       "bindingCount": 1,
       "consumerCount": 1,
-      "producerCount": 0
+      "producerCount": 0,
+      "rotationState": ""
     },
     {
       "id": "w77q3mmzypexfsqj",
@@ -59,7 +61,8 @@
       ],
       "bindingCount": 2,
       "consumerCount": 2,
-      "producerCount": 0
+      "producerCount": 0,
+      "rotationState": ""
     },
     {
       "id": "vjsukd56pwe7jwqn",
@@ -79,7 +82,8 @@
       ],
       "bindingCount": 1,
       "consumerCount": 1,
-      "producerCount": 0
+      "producerCount": 0,
+      "rotationState": ""
     }
   ],
   "details": {
@@ -150,7 +154,7 @@
               "kind": "Credential",
               "name": "prod/ledger-signing-key"
             },
-            "command": "aws secretsmanager put-secret-value --secret-id prod/ledger-signing-key --secret-string file://new-secret.json --region eu-west-1",
+            "command": "aws secretsmanager put-secret-value --secret-id prod/ledger-signing-key \\\n  --secret-string file://new-secret.json \\\n  --region eu-west-1",
             "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
             "automatic": false
           },
@@ -197,7 +201,7 @@
               "kind": "Credential",
               "name": "prod/ledger-signing-key"
             },
-            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/ledger-signing-key --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/ledger-signing-key \\\n  --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e \\\n  --region eu-west-1",
             "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
             "automatic": false
           }
@@ -375,7 +379,7 @@
               "kind": "Credential",
               "name": "prod/reports-readonly-db"
             },
-            "command": "aws secretsmanager put-secret-value --secret-id prod/reports-readonly-db --secret-string file://new-secret.json --region eu-west-1",
+            "command": "aws secretsmanager put-secret-value --secret-id prod/reports-readonly-db \\\n  --secret-string file://new-secret.json \\\n  --region eu-west-1",
             "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
             "automatic": false
           },
@@ -398,7 +402,7 @@
               "kind": "Credential",
               "name": "prod/reports-readonly-db"
             },
-            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/reports-readonly-db --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/reports-readonly-db \\\n  --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e \\\n  --region eu-west-1",
             "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
             "automatic": false
           }
@@ -502,7 +506,7 @@
               "kind": "Credential",
               "name": "prod/orders-db"
             },
-            "command": "aws secretsmanager put-secret-value --secret-id prod/orders-db --secret-string file://new-secret.json --region eu-west-1",
+            "command": "aws secretsmanager put-secret-value --secret-id prod/orders-db \\\n  --secret-string file://new-secret.json \\\n  --region eu-west-1",
             "reason": "Write the new value in the provider. Rotaseer never reads or writes values.",
             "automatic": false
           },
@@ -510,28 +514,15 @@
             "order": 2,
             "kind": "force_sync",
             "target": {
-              "kind": "ExternalSecret",
-              "namespace": "billing",
+              "kind": "ClusterExternalSecret",
               "name": "orders-db"
             },
-            "command": "kubectl annotate externalsecret orders-db force-sync=$(date +%s) --overwrite -n billing",
-            "reason": "Without it the Secret keeps the old value for up to 1h.",
+            "command": "kubectl patch clusterexternalsecret orders-db --type merge \\\n  -p '{\"spec\":{\"externalSecretMetadata\":{\"annotations\":{\"force-sync\":\"'$(date +%s)'\"}}}}'",
+            "reason": "ClusterExternalSecret orders-db owns billing/orders-db and checkout/orders-db. It removes an annotation set on a child within seconds, so set it on the parent, which copies it to every child. Without it the Secret keeps the old value for up to 1h.",
             "automatic": false
           },
           {
             "order": 3,
-            "kind": "force_sync",
-            "target": {
-              "kind": "ExternalSecret",
-              "namespace": "checkout",
-              "name": "orders-db"
-            },
-            "command": "kubectl annotate externalsecret orders-db force-sync=$(date +%s) --overwrite -n checkout",
-            "reason": "Without it the Secret keeps the old value for up to 1h.",
-            "automatic": false
-          },
-          {
-            "order": 4,
             "kind": "restart",
             "target": {
               "kind": "Deployment",
@@ -543,7 +534,7 @@
             "automatic": false
           },
           {
-            "order": 5,
+            "order": 4,
             "kind": "restart",
             "target": {
               "kind": "Deployment",
@@ -551,11 +542,11 @@
               "name": "checkout-api"
             },
             "command": "kubectl rollout restart deployment/checkout-api -n checkout",
-            "reason": "Reloader restarts it after the Secret changes. Automatic, verify only.",
+            "reason": "If Reloader runs in this cluster it restarts this workload after the Secret changes. Verification confirms it.",
             "automatic": true
           },
           {
-            "order": 6,
+            "order": 5,
             "kind": "verify",
             "target": {
               "kind": "Deployment",
@@ -567,7 +558,7 @@
             "automatic": false
           },
           {
-            "order": 7,
+            "order": 6,
             "kind": "verify",
             "target": {
               "kind": "Deployment",
@@ -579,13 +570,13 @@
             "automatic": false
           },
           {
-            "order": 8,
+            "order": 7,
             "kind": "retire",
             "target": {
               "kind": "Credential",
               "name": "prod/orders-db"
             },
-            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/orders-db --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e --region eu-west-1",
+            "command": "aws secretsmanager update-secret-version-stage --secret-id prod/orders-db \\\n  --version-stage AWSPREVIOUS --remove-from-version-id \u003cold-version-id\u003e \\\n  --region eu-west-1",
             "reason": "Retire the old version only after every consumer shows grade B or better and the soak time has passed.",
             "automatic": false
           }
@@ -602,6 +593,7 @@
     },
     "capabilities": {
       "credentialInventory": true,
+      "liveVerification": true,
       "rotationPlans": true
     },
     "connectionStatus": "healthy",
@@ -615,8 +607,9 @@
       "pushSecrets": true
     },
     "eventsWatch": {
-      "enabled": false,
-      "message": "Not built yet. Without it Rotaseer cannot see when ESO updated a Secret."
+      "enabled": true,
+      "message": "Watching ESO Updated events in the listed namespaces. The latest time per ExternalSecret is kept in memory and lost on restart.",
+      "state": "watching"
     },
     "namespaceCount": 5,
     "namespaces": [
@@ -647,18 +640,20 @@
       "DaemonSet",
       "Job",
       "CronJob",
-      "Pod"
+      "Pod",
+      "Event"
     ],
     "verification": {
-      "enabled": false,
-      "message": "Live rotation verification needs the ESO event watcher, which is not built yet."
+      "enabled": true,
+      "message": "Rotations are detected from ESO Updated events, because the provider version is unknown without AWS. Consumers are graded from pod start times, rollout status and Reloader annotations. App checks (rotaseer.io/verify) are not called, so live grades stop at B. Grade A needs an app check, so it appears only in the demo.",
+      "soak": "24h"
     }
   },
   "story": [
     {
       "id": "plan",
       "title": "Can I rotate now?",
-      "summary": "The plan says it needs steps. Force-sync 2 ExternalSecrets, restart invoice-worker, let Reloader restart checkout-api, then verify. Up to 1h without force-sync, plus restart time.",
+      "summary": "The plan says it needs steps. Force-sync the ClusterExternalSecret that owns both ExternalSecrets, restart invoice-worker, check that Reloader restarts checkout-api or restart it yourself, then verify. Up to 1h without force-sync, plus restart time.",
       "at": "2026-11-02T09:55:00Z",
       "credentialId": "w77q3mmzypexfsqj",
       "rotation": null
@@ -738,7 +733,7 @@
           ],
           "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
         },
-        "summary": "Credential prod/orders-db rotated. 0 ExternalSecrets updated. 0 of 2 workloads adopted (D, D). AWSPREVIOUS retire not recommended yet.",
+        "summary": "Rotation of prod/orders-db started at 2026-11-02T10:00:00Z. 0 of 2 ExternalSecrets updated. 0 of 2 workloads adopted (D, D). Retiring the old version (AWSPREVIOUS) is not recommended yet.",
         "evaluatedAt": "2026-11-02T10:00:30Z"
       }
     },
@@ -821,7 +816,7 @@
           ],
           "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
         },
-        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 1 of 2 workloads adopted (A, D). AWSPREVIOUS retire not recommended yet.",
+        "summary": "Rotation of prod/orders-db started at 2026-11-02T10:00:00Z. 2 of 2 ExternalSecrets updated. 1 of 2 workloads adopted (A, D). Retiring the old version (AWSPREVIOUS) is not recommended yet.",
         "evaluatedAt": "2026-11-02T10:05:00Z"
       }
     },
@@ -906,7 +901,7 @@
           ],
           "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
         },
-        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). AWSPREVIOUS retire not recommended yet.",
+        "summary": "Rotation of prod/orders-db started at 2026-11-02T10:00:00Z. 2 of 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). Retiring the old version (AWSPREVIOUS) is not recommended yet.",
         "evaluatedAt": "2026-11-02T10:10:00Z"
       }
     },
@@ -989,7 +984,7 @@
           ],
           "oldVersionLastAccessed": "2026-11-02T00:00:00Z"
         },
-        "summary": "Credential prod/orders-db rotated. 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). AWSPREVIOUS retire recommended.",
+        "summary": "Rotation of prod/orders-db started at 2026-11-02T10:00:00Z. 2 of 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). Retiring the old version (AWSPREVIOUS) is recommended.",
         "evaluatedAt": "2026-11-03T10:15:00Z"
       }
     }

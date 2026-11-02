@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { VERDICTS, verdictLabel, verdictTone } from "./format";
+import { VERDICTS, rotationState, verdictLabel, verdictTone } from "./format";
 import { Id } from "./Id";
 import { credentialHref } from "./route";
 import type { CredentialSummary } from "./types";
@@ -11,6 +11,14 @@ export function filterCredentials(items: CredentialSummary[], verdict: string, q
     if (!needle) return true;
     return [item.displayName, item.key.storeRef, item.key.region, ...item.namespaces].join(" ").toLowerCase().includes(needle);
   });
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function rotationTone(state: string): string {
+  if (state === "RETIRE_READY" || state === "VERIFIED") return "ok";
+  if (state === "STALLED") return "failed";
+  return "pending";
 }
 
 export function CredentialList({ items }: { items: CredentialSummary[] }) {
@@ -48,7 +56,7 @@ export function CredentialList({ items }: { items: CredentialSummary[] }) {
         <div className="table-wrap">
           <table className="credentials">
             <thead>
-              <tr><th scope="col">Remote key</th><th scope="col">Store</th><th scope="col">Namespaces</th><th scope="col" className="num">Consumers</th><th scope="col">Verdict</th></tr>
+              <tr><th scope="col">Remote key</th><th scope="col">Store</th><th scope="col">Namespaces</th><th scope="col" className="num">Consumers</th><th scope="col">Rotation</th><th scope="col">Verdict</th></tr>
             </thead>
             <tbody>
               {shown.map((item) => (
@@ -57,6 +65,11 @@ export function CredentialList({ items }: { items: CredentialSummary[] }) {
                   <td data-label="Store"><Id text={item.key.storeRef} /><span className="sub"><code>{item.key.region}</code></span></td>
                   <td data-label="Namespaces">{item.namespaces.length ? item.namespaces.map((ns) => <code key={ns} className="ns">{ns}</code>) : "None"}</td>
                   <td data-label="Consumers" className="num">{item.consumerCount}<span className="unit"> {item.consumerCount === 1 ? "consumer" : "consumers"}</span></td>
+                  <td data-label="Rotation" className="rotation-cell">
+                    {item.rotationState
+                      ? <span className={`rotation-chip rotation-${rotationTone(item.rotationState)}`}><span className="sr-only">Rotation </span>{sentence(rotationState(item.rotationState))}</span>
+                      : <span className="quiet">None seen</span>}
+                  </td>
                   <td data-label="Verdict" className="verdict-cell">
                     <span className={`verdict-tag tone-${verdictTone(item.verdict)}`}>{verdictLabel(item.verdict)}</span>
                     {item.reason && <span className="reason">{item.reason}</span>}

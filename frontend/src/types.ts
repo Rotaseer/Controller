@@ -26,6 +26,7 @@ export interface CredentialSummary {
   bindingCount: number;
   consumerCount: number;
   producerCount: number;
+  rotationState?: string; // empty when no rotation was seen
 }
 
 export interface Consumer {
@@ -49,6 +50,7 @@ export interface Binding {
   refreshInterval: string;
   syncState: string;
   storeState?: string;
+  lastUpdatedEvent?: string;
   consumers: Consumer[];
 }
 
@@ -111,8 +113,9 @@ export interface Settings {
   supportedResourceTypes: string[];
   permissions: { mode: string; secretObjectsRequested: boolean; mutationsEnabled: boolean };
   aws?: { connected: boolean; message: string };
-  eventsWatch?: { enabled: boolean; message: string };
-  verification?: { enabled: boolean; message: string };
+  eventsWatch?: { enabled: boolean; state?: string; message: string };
+  verification?: { enabled: boolean; message: string; soak?: string };
+  capabilities?: { credentialInventory?: boolean; rotationPlans?: boolean; liveVerification?: boolean };
   persistence?: { mode: string; path: string };
   observedAt?: string;
 }

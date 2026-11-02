@@ -1,9 +1,18 @@
 import type { Settings } from "./types";
 
+function eventsState(watch: NonNullable<Settings["eventsWatch"]>): string {
+  switch (watch.state) {
+    case "watching": return "watching";
+    case "polling": return "polling, the watch is down";
+    case "unavailable": return "unavailable";
+    case "off": return "off";
+    default: return watch.enabled ? "on" : "off";
+  }
+}
+
 export function ScopePage({ settings }: { settings: Settings }) {
   const notConnected = [
     settings.aws && !settings.aws.connected ? { name: "AWS Secrets Manager", text: settings.aws.message } : null,
-    settings.eventsWatch && !settings.eventsWatch.enabled ? { name: "ESO event watcher", text: settings.eventsWatch.message } : null,
     settings.persistence?.mode === "memory" ? { name: "Storage", text: "Data lives in memory and is gone after a restart." } : null,
   ].filter((item): item is { name: string; text: string } => item !== null);
 
@@ -33,6 +42,16 @@ export function ScopePage({ settings }: { settings: Settings }) {
           <li>{settings.permissions.mutationsEnabled ? "It can change resources." : "It changes nothing in the cluster. Plans print commands for a human to run."}</li>
         </ul>
       </section>
+
+      {(settings.eventsWatch || settings.verification) && (
+        <section aria-labelledby="scope-verify">
+          <h2 id="scope-verify">Live verification</h2>
+          <dl className="missing">
+            {settings.eventsWatch && <div><dt>ESO events: {eventsState(settings.eventsWatch)}</dt><dd>{settings.eventsWatch.message}</dd></div>}
+            {settings.verification && <div><dt>Verification: {settings.verification.enabled ? "on" : "off"}{settings.verification.soak ? `, soak time ${settings.verification.soak}` : ""}</dt><dd>{settings.verification.message}</dd></div>}
+          </dl>
+        </section>
+      )}
 
       {notConnected.length > 0 && (
         <section aria-labelledby="scope-missing">

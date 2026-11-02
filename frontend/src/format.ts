@@ -63,7 +63,7 @@ export function onRotation(consumer: Consumer): { text: string; tone: "ok" | "ac
   if ((kind === "Pod" || kind === "Job") && needsRestart) {
     return { text: "No controller to restart. Wait for it to finish, or delete it by hand.", tone: "blocked" };
   }
-  if (consumer.reloadHint === "reloader" && needsRestart) return { text: "Reloader restarts it after the Secret changes. You only verify.", tone: "ok" };
+  if (consumer.reloadHint === "reloader" && needsRestart) return { text: "If Reloader runs in this cluster, it restarts it after the Secret changes. Verification confirms it.", tone: "ok" };
   if (consumer.mode === "subPath") return { text: "The file never updates. It keeps the old value until you restart it.", tone: "act" };
   if (consumer.mode === "volume" && consumer.reloadHint === "hot") {
     return { text: "The file updates within the kubelet sync period and the app reloads it.", tone: "ok" };
@@ -105,7 +105,7 @@ const states: Record<string, string> = {
   PENDING_SYNC: "waiting for ESO to sync",
   SYNCED: "synced",
   CONSUMERS_PENDING: "waiting for consumers",
-  VERIFIED: "every consumer verified",
+  VERIFIED: "verified for every consumer",
   RETIRE_READY: "ready to retire the old version",
   STALLED: "stalled",
 };

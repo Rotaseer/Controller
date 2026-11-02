@@ -1,4 +1,4 @@
-import type { Fixture } from "./types";
+import type { CredentialSummary, Fixture } from "./types";
 import rawFixture from "./demo/fixture.json";
 
 const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
@@ -35,4 +35,10 @@ export function loadFixture(now = Date.now()): Fixture {
 
 export function clampStep(index: number, count: number): number {
   return Math.min(Math.max(index, 0), count - 1);
+}
+
+// In the demo the list shows the state of the story rotation.
+export function withStoryState(items: CredentialSummary[], credentialId: string | undefined, state: string | undefined): CredentialSummary[] {
+  if (!credentialId) return items;
+  return items.map((item) => (item.id === credentialId ? { ...item, rotationState: state ?? "" } : item));
 }

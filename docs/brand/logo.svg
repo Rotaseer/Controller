@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 134 32" width="402" height="96">
+  <title>Rotaseer</title>
+  <path d="M23.66 9.57A10 10 0 1 1 12.58 6.60" fill="none" stroke="#17756f" stroke-width="4"/>
+  <path d="M11.28 3.03L17.70 6.15L13.88 10.17Z" fill="#17756f"/>
+  <circle cx="16" cy="16" r="4.5" fill="#17211f"/>
+  <text x="39" y="23.6" fill="#17211f" font-family="Atkinson Hyperlegible Next, sans-serif" font-weight="700" font-size="22">Rotaseer</text>
+</svg>

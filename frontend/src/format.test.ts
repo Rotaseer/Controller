@@ -40,7 +40,7 @@ describe("consumer behaviour", () => {
     expect(onRotation(consumer({ workload: { kind: "Pod", name: "p" }, running: true })).tone).toBe("blocked");
     expect(onRotation(consumer({ workload: { kind: "Pod", name: "p" } })).text).toContain("has finished");
     expect(onRotation(consumer({ workload: { kind: "Job", name: "j" } })).tone).toBe("ok");
-    expect(onRotation(consumer({ mode: "volume", reloadHint: "reloader" })).text).toContain("Reloader restarts it");
+    expect(onRotation(consumer({ mode: "volume", reloadHint: "reloader" })).text).toContain("If Reloader runs");
     expect(onRotation(consumer({ mode: "imagePull" })).tone).toBe("ok");
     expect(onRotation(consumer({ mode: "csi" })).tone).toBe("blocked");
     expect(onRotation(consumer({ workload: { kind: "CronJob", name: "c" } })).text).toContain("next run");
