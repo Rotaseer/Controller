@@ -4,6 +4,17 @@ Date: 2026-11-02. This document is built from the research dossier (competitors,
 
 ---
 
+## Update 2026-11-02: day-30 trial done
+
+External Secrets Inc. wound down on 2025-11-28. Its product can no longer be installed, its code is MIT on GitHub, and none of the consumer tracking was merged into ESO. Their consumer tracking also read and hashed secret values and only covered their own pushes. Details in [trial-2026-11-02.md](trial-2026-11-02.md).
+
+What this changes:
+- The day-30 kill test passes. Nobody ships per-consumer adoption proof and a proof-based retire gate for ESO-synced AWS SM secrets.
+- The main competitor in this document is gone. Read every "ESO Inc." below as history.
+- It is also a warning. A venture-backed company working on this exact chain shut down within about two years. That supports the narrow, audit-first plan over a standalone product, and it makes the day-60 buyer and auditor interviews the real test.
+- The new watch item is upstream: ESO, external-secrets/reloader, GitGuardian and Infisical.
+- Live verification uses the ESO Updated event as T0 until AWS metadata exists; syncedResourceVersion is not a sync signal.
+
 ## 1. Verdict
 
 **Narrow the product. Do not build the original one.** The original product was self-serve SaaS at 99 / 299 / 699 EUR covering rotation execution. External Secrets Inc. already documents usage tracking, restarts and retire-only-when-unused for the same AWS SM to ESO to Kubernetes chain. Its pricing page has a free tier up to 5 clusters and charges $150 per cluster after that (https://www.externalsecrets.com/docs-sub/docs/enterprise/externalsecrets/credential-rotation, https://www.externalsecrets.com/pricing). Hosted SaaS would also need SOC 2, which costs about 10k to 80k USD in year 1 against a budget of 300 to 850 EUR (https://www.vanta.com/collection/soc-2/soc-2-audit-cost).
@@ -256,10 +267,10 @@ The rules are evaluated per binding and per consumer. The credential takes the w
 | R3 | `remoteRef.version` pinned to a VersionId (`uuid/`) or a non-AWSCURRENT stage | BLOCKED | Unpin, or bump the pin in Git |
 | R4 | A PushSecret writes this key | BLOCKED | "Rotate at source; a manual PutSecretValue will be overwritten" |
 | R5 | `dataFrom.find`, or a missing ExternalSecret/Secret | UNKNOWN | Connect AWS or fix references |
-| R6 | `refreshPolicy: Periodic` | NEEDS_STEPS | `force_sync`: `kubectl annotate es <n> force-sync=$(date +%s) --overwrite` per binding. maxStaleWindow = refreshInterval |
+| R6 | `refreshPolicy: Periodic` | NEEDS_STEPS | `force_sync`: `kubectl annotate es <n> force-sync=$(date +%s) --overwrite` per binding. When a ClusterExternalSecret owns the ExternalSecret, patch spec.externalSecretMetadata.annotations on the parent instead (child annotations are removed, see [trial-2026-11-02.md](trial-2026-11-02.md)). maxStaleWindow = refreshInterval |
 | R7 | `refreshPolicy: OnChange` | NEEDS_STEPS | `force_sync`, required because the remote change alone does not trigger a sync |
-| R8 | Mode env or envFrom | NEEDS_STEPS | `restart`, after the binding's Updated event. If a Reloader annotation is present, mark it "automatic, verify only" |
-| R9 | Mode subPath | NEEDS_STEPS. The file never updates, so a hot reload is impossible | `restart`. The same "automatic, verify only" exception as R8 applies if a Reloader annotation is present |
+| R8 | Mode env or envFrom | NEEDS_STEPS | `restart`, after the binding's Updated event. If a Reloader annotation is present, mark it "automatic if Reloader runs"; verification confirms it and the command stays as a fallback |
+| R9 | Mode subPath | NEEDS_STEPS. The file never updates, so a hot reload is impossible | `restart`. If a Reloader annotation is present, mark it "automatic if Reloader runs"; verification confirms it and the command stays as a fallback |
 | R10 | Mode volume without subPath, `rotaseer.io/reload=hot` | NEEDS_STEPS | `wait_propagation` (kubelet sync period + cache TTL), then `verify`. The app re-read is unproven unless there is a verify URL |
 | R11 | Mode volume, no hot hint | NEEDS_STEPS | Treat as R8 (restart), because the app reload is unknown |
 | R12 | Consumer is a bare Pod, or a running Job, with env or subPath | BLOCKED for that consumer | "No controller to restart; wait for completion or delete manually" |
@@ -302,13 +313,13 @@ SAFE only means that every consumer is either a volume with the hot hint and a v
 
 The demo runs in five steps:
 
-1. **"Can I rotate now?"** The plan shows NEEDS_STEPS. The steps are force-sync 2 ExternalSecrets, restart invoice-worker (subPath never updates), let Reloader restart checkout-api automatically, then verify. Max stale window: up to 1h without force-sync.
+1. **"Can I rotate now?"** The plan shows NEEDS_STEPS. The steps are force-sync the ClusterExternalSecret that owns both ExternalSecrets, restart invoice-worker (subPath never updates), check that Reloader restarts checkout-api or restart it yourself, then verify. Max stale window: up to 1h without force-sync.
 2. **Execute (human).** A scripted `put-secret-value`. Rotaseer detects T0 at 10:00.
 3. **Verify.**
    - 10:01 Updated event in `checkout`. 10:03 checkout-api rollout complete, verify 200, grade A.
    - The `billing` ExternalSecret has synced too, but invoice-worker pods are still from before the update. Its status is "pending_restart" and the receipt is red.
 4. **The operator restarts invoice-worker.** At 10:09 the rollout is complete and the grade is B.
-5. **Retire.** After the soak, the old version shows no access, so retire is recommended. The signed receipt reads: "Credential prod/orders-db rotated at 10:00. 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). AWSPREVIOUS retire recommended."
+5. **Retire.** After the soak, the old version shows no access, so retire is recommended. The signed receipt reads: "Rotation of prod/orders-db started at 10:00. 2 of 2 ExternalSecrets updated. 2 of 2 workloads adopted (A, B). Retiring the old version (AWSPREVIOUS) is recommended."
 
 **Two ways to run it:**
 - **Fixture mode** (`ROTASEER_DEMO=1`, a timeline in `deploy/demo/`) for the website.
@@ -346,12 +357,12 @@ The demo runs in five steps:
 
 | When | Pass condition | If it fails |
 |---|---|---|
-| Day 30 | ESO Inc. Free or the $150 per cluster tier does **not** already give per-pod adoption proof plus a safe retire for AWS SM + ESO. If it is Enterprise only, record its price and release status | Kill the product. At most, sell ESO Inc. setup as consulting |
+| Day 30 | **Passed 2026-11-02.** ESO Inc. shut down and nothing equivalent ships upstream, see [trial-2026-11-02.md](trial-2026-11-02.md) | Kill the product. At most, sell ESO setup as consulting |
 | Day 60 | At least 3 of 10 to 15 buyers say they would pay 3k EUR or more per year, AND at least 2 of 5 auditors say consumer-side evidence would close or prevent a finding | Kill the paid thesis. Keep the OSS repo as a portfolio piece and spend nothing more |
 | Day 90 | At least 1 paid design-partner audit (1,500 EUR or more, invoiced) | Kill |
 | Month 6 | At least 3 paid audits, and at least 1 receipt reviewed by a real auditor | Stop the build, consulting only |
 | Month 12 | At least 15k EUR cumulative revenue and at least 3 paying customers | Stop as a business, offer the scanner upstream |
-| Any time | ESO Inc. moves consumer verification plus evidence export into Free or Professional, or Infisical ships pod-adoption-gated revocation | Re-decide within 30 days: narrow to auditor services, or stop |
+| Any time | ESO or external-secrets/reloader merges consumer adoption tracking, or Infisical or GitGuardian ships pod-adoption-gated revocation | Re-decide within 30 days: narrow to auditor services, or stop |
 
 ## 10. Where the positions disagreed and how this was resolved
 

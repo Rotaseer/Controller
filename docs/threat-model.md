@@ -42,7 +42,7 @@ The Kubernetes API is the source of truth. Rotaseer receives full authorized obj
 
 | Threat | Controls | Residual risk |
 |---|---|---|
-| Too much Kubernetes access exposes Secret values | No `secrets` rule, `list` only, no writes, namespace Roles. CI fails the build if the chart grants `secrets` or any other verb | A cluster admin can grant more to the service account |
+| Too much Kubernetes access exposes Secret values | No `secrets` rule, `list` only plus `watch` on `events`, no writes, namespace Roles. CI fails the build if the chart grants `secrets`, a wildcard, any other verb, or `watch` on anything but events | A cluster admin can grant more to the service account |
 | Workload or ESO objects contain inline literals | Only references and status are projected. Raw objects are dropped at once and never cached, logged or returned. From store specs only provider type and AWS region are kept | Kubernetes cannot authorize by field. The bytes still reach the process if they exist |
 | AWS access reads values (planned) | Allow only ListSecrets, DescribeSecret and ListSecretVersionIds. Add an explicit Deny on GetSecretValue and BatchGetSecretValue. Use IRSA or Pod Identity, no static keys | A wider policy attached elsewhere is still blocked by the explicit Deny |
 | API leaks provider errors or config | Condition messages and provider config are not copied. Errors are mapped to generic categories | Names and status still reveal topology |
@@ -54,16 +54,17 @@ The Kubernetes API is the source of truth. Rotaseer receives full authorized obj
 
 ## Kubernetes permissions
 
-Namespace Role, `list` only, in each configured namespace:
+Namespace Role in each configured namespace:
 
-- `external-secrets.io`: `externalsecrets`, `secretstores`, `pushsecrets`
-- `apps`: `deployments`, `statefulsets`, `daemonsets`, `replicasets`
-- `batch`: `jobs`, `cronjobs`
-- core: `pods`
+- `external-secrets.io`: `externalsecrets`, `secretstores`, `pushsecrets`, `list`
+- `apps`: `deployments`, `statefulsets`, `daemonsets`, `replicasets`, `list`
+- `batch`: `jobs`, `cronjobs`, `list`
+- core: `pods`, `list`
+- core: `events`, `list` and `watch`, in a rule of its own. Rotaseer keeps only the time of the latest ESO `Updated` event per ExternalSecret. Event messages can carry provider errors, so they are never kept.
 
 ClusterRole, `list` only: `external-secrets.io` `clustersecretstores` and `clusterexternalsecrets`.
 
-Not granted: `secrets`, `configmaps`, `events`, `nodes`, `serviceaccounts`, `get`, `watch` and every write verb. The planned event watcher will need `events` list and watch. When it is built, the CI chart check changes with it and this file is updated.
+Not granted: `secrets`, `configmaps`, `nodes`, `serviceaccounts`, `get`, `watch` on anything but events, and every write verb. `scripts/check-chart-rbac.sh` checks this on the rendered chart in CI.
 
 ## Planned IAM policy
 

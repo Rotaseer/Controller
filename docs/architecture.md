@@ -27,7 +27,7 @@ flowchart LR
   K8s --> C --> S --> G --> P --> API --> UI
 ```
 
-1. The collector lists ESO and workload objects on a timer, in the configured namespaces only. It uses the `list` verb and nothing else.
+1. The collector lists ESO and workload objects on a timer, in the configured namespaces only. It uses the `list` verb. The event tracker also lists and watches core events, filtered to ESO `Updated` events.
 2. Each object is projected into a small internal type right away. Raw objects are not cached. From a store spec it keeps only the provider type and the AWS region.
 3. The collector reads:
    - ExternalSecrets: `data[].remoteRef`, per-entry `sourceRef.storeRef`, `dataFrom.extract` and `dataFrom.find`, refresh policy and interval, sync state.
@@ -40,7 +40,7 @@ flowchart LR
 4. If the ClusterExternalSecret or PushSecret CRDs are missing, collection still succeeds.
 5. Credentials are grouped across namespaces, and each one gets a plan.
 
-The snapshot and a 50-entry change history live in memory. A restart clears them.
+The snapshot, a 50-entry change history and the latest `Updated` time per ExternalSecret live in memory. A restart clears them. Events expire from the API server after about 1h, so the tracker keeps the time for as long as the process runs. It keeps at most 10000 entries and drops the oldest first. If the watch fails in a namespace, the collector lists events there on every pass instead.
 
 ## Plan rules
 
@@ -48,10 +48,10 @@ Rules run per binding and per consumer. The credential takes the worst verdict, 
 
 | Rules | When | Result |
 |---|---|---|
-| R1 to R4 | Sync failing or store not Ready, `CreatedOnce` or a zero refresh interval, a version pin, a PushSecret producer | BLOCKED, with a `fix` step |
+| R1 to R4 | Sync failing or store not Ready, `CreatedOnce` or a zero refresh interval, a version pin, a PushSecret producer | BLOCKED, with a `fix` step. The refresh fix for an ExternalSecret owned by a ClusterExternalSecret patches the parent, once per parent |
 | R5 | `dataFrom.find`, a missing store, an unknown sync state, or a CSI consumer | UNKNOWN |
-| R6, R7 | `Periodic` or `OnChange` refresh | NEEDS_STEPS, with a `force_sync` step |
-| R8, R9, R11 | env, envFrom, subPath, or a volume with no hot hint | NEEDS_STEPS, with a `restart` step. With Reloader it is marked automatic |
+| R6, R7 | `Periodic` or `OnChange` refresh | NEEDS_STEPS, with a `force_sync` step. ExternalSecrets owned by one ClusterExternalSecret get one step that patches the parent, because the parent removes annotations set on its children |
+| R8, R9, R11 | env, envFrom, subPath, or a volume with no hot hint | NEEDS_STEPS, with a `restart` step. With a Reloader annotation it is marked automatic. Rotaseer cannot tell if Reloader runs, so verification confirms it and the command stays as a fallback |
 | R10 | Volume with `rotaseer.io/reload=hot` | NEEDS_STEPS, with `wait_propagation` then `verify` |
 | R12 | Bare Pod or running Job that reads env or subPath | BLOCKED for that consumer |
 | R13 | CronJob, or a finished Job | A note only |
@@ -79,7 +79,16 @@ Rotation states are `PENDING_SYNC`, `SYNCED`, `CONSUMERS_PENDING`, `VERIFIED`, `
 
 Retire is recommended only when every consumer is at grade B or better, the soak time (24h by default) has passed since the last adoption, and the old version was not accessed after the adoption day. Rotaseer never deletes a version.
 
-The verifier is not wired to live data yet. It needs the event watcher. The public demo uses it to build its fixture.
+### Live verification
+
+On every collection pass Rotaseer grades the latest rotation of each credential:
+
+- A rotation is the group of latest `Updated` events across the credential's ExternalSecrets that fall within a window of the newest one. Each ExternalSecret refreshes on its own schedule, so the window is the largest refresh interval plus 15 minutes, with 1h for an empty or zero interval and 30 minutes as the floor. T0 is the earliest event in the group. `status.syncedResourceVersion` is not used, because it did not change when the value changed in a live trial.
+- Without AWS the provider version is unknown, so `newVersion` and `oldVersion` are empty and the retire decision says so.
+- Consumers are graded from the oldest Ready pod start, rollout completion and the Reloader `last-reloaded-from` annotation. The `rotaseer.io/verify` URL is not called, so live grades stop at B.
+- The soak time is 24h. Old version access is unknown without AWS, so retire is never recommended live yet.
+
+`GET /api/v1/credentials/{id}/rotation` returns the result. The public demo uses the same verifier to build its fixture.
 
 The demo does not use `ROTASEER_DEMO` or the `/api/v1/demo` endpoints from decision.md. `cmd/demo-fixture` runs the real plan and verifier code and writes `frontend/src/demo/fixture.json`, which the frontend loads. There is no `make demo-live` target yet.
 
@@ -87,16 +96,16 @@ The demo does not use `ROTASEER_DEMO` or the `/api/v1/demo` endpoints from decis
 
 Built now:
 
-- Credential inventory, plans and the three `/api/v1/credentials` endpoints.
+- Credential inventory, plans and the `/api/v1/credentials` endpoints.
+- The ESO event tracker and live verification from cluster signals.
 - The verifier and the demo fixture (`cmd/demo-fixture`).
 - The older ExternalSecret, workload, findings and dependency endpoints. They work as before, and the dashboard no longer shows them.
 
 Next, in the order of decision.md section 9:
 
 1. AWS metadata through `ListSecrets`, `DescribeSecret` and `ListSecretVersionIds`, with GetSecretValue denied. This fills `remote`, resolves `dataFrom.find`, collapses keys by ARN and enables R14.
-2. The ESO event watcher. It needs `events` list and watch, so the CI chart check must change with it.
-3. Persistence of rotations, events and pod observations in SQLite on a PVC.
-4. Live verification and signed receipts.
+2. Persistence of rotations, events and pod observations in SQLite on a PVC.
+3. Signed receipts, and the opt-in app check for grade A.
 
 ## Versions
 

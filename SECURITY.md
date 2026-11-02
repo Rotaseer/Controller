@@ -6,7 +6,7 @@ Rotaseer has no authentication and no tenant boundary. Keep it on localhost duri
 
 ## Access
 
-Rotaseer uses the `list` verb only. It has no access to `secrets`, `configmaps`, `events`, `nodes` or `serviceaccounts`, no `get` or `watch`, and no write verbs. The full list of resources is in [docs/threat-model.md](docs/threat-model.md).
+Rotaseer uses the `list` verb, and `watch` only on `events`. It has no access to `secrets`, `configmaps`, `nodes` or `serviceaccounts`, no `get`, and no write verbs. From events it keeps only the time of the latest ESO `Updated` event per ExternalSecret, never the message. The full list of resources is in [docs/threat-model.md](docs/threat-model.md).
 
 It does not call AWS today. When AWS metadata is added, the IAM policy will allow only ListSecrets, DescribeSecret and ListSecretVersionIds, with an explicit Deny on GetSecretValue and BatchGetSecretValue.
 

@@ -21,7 +21,7 @@ The Kind + ESO smoke test needs Docker, kind v0.33 or newer, kubectl, Helm, curl
 ## Rules
 
 - Do not read Kubernetes Secrets or ask for RBAC on them.
-- Use the `list` verb only. CI fails on anything else.
+- Use the `list` verb only. The one exception is `watch` on core `events`. `scripts/check-chart-rbac.sh` fails CI on anything else.
 - Do not log raw API errors, condition messages, provider config, env literals or any field that is not projected.
 - Keep every namespace explicit and document any cluster-scoped permission.
 - Do not claim a consumer adopted a credential without the evidence for its grade.
