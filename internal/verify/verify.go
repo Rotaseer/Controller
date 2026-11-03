@@ -269,7 +269,8 @@ func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.Con
 	} else {
 		proof.Evidence = append(proof.Evidence, "Secret updated at "+stamp(syncAt)+".")
 	}
-	if obs.RestartedAt != nil && !obs.RestartedAt.Before(syncAt.Add(-restartSkew)) {
+	restartedForSync := obs.RestartedAt != nil && !obs.RestartedAt.Before(syncAt.Add(-restartSkew))
+	if restartedForSync {
 		proof.Evidence = append(proof.Evidence, "Rotaseer restarted it at "+stamp(*obs.RestartedAt)+".")
 	}
 
@@ -291,6 +292,12 @@ func grade(in Input, w workload, synced map[model.ObjectRef]syncProof) model.Con
 	if obs.RolloutComplete && obs.OldestReadyPodStart != nil && obs.OldestReadyPodStart.After(syncAt) {
 		adoptedAt = obs.OldestReadyPodStart
 		proof.Evidence = append(proof.Evidence, "Oldest ready pod started at "+stamp(*adoptedAt)+", after the update.", "Rollout complete.")
+	} else if obs.RolloutComplete && restartedForSync {
+		// The template carries the restart made after the Secret changed and every
+		// replica runs it, so no pod predates the new value. Pod start times are in
+		// whole seconds and cannot show this when the restart follows within a second.
+		adoptedAt = obs.RestartedAt
+		proof.Evidence = append(proof.Evidence, "Every ready pod comes from that restart.", "Rollout complete.")
 	} else if obs.RolloutComplete && obs.LastReloadedAt != nil && obs.LastReloadedAt.After(syncAt) {
 		adoptedAt = obs.LastReloadedAt
 		proof.Evidence = append(proof.Evidence, "Reloader restarted it at "+stamp(*adoptedAt)+".", "Rollout complete.")

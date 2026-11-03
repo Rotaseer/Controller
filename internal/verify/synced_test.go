@@ -89,6 +89,35 @@ func TestSyncedCountsTheControllerRestartAcrossClockPrecision(t *testing.T) {
 	}
 }
 
+// Pod start times have whole seconds, so a pod the controller restarts in the
+// same second as the sync must still count, through the rollout itself.
+func TestSyncedAdoptsAControllerRestartInTheSameSecond(t *testing.T) {
+	syncedAt := t0.Add(40*time.Second + 400*time.Millisecond)
+	same := t0.Add(40 * time.Second)
+	for _, tc := range []struct {
+		name     string
+		complete bool
+		status   string
+	}{
+		{"rollout complete", true, "adopted"},
+		{"rollout still running", false, "pending_restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credential := rotaseerCredential(syncedBinding(checkoutSS, "v2", syncedAt, "v1", checkoutWL))
+			consumers := map[model.ObjectRef]Observation{
+				checkoutWL: {OldestReadyPodStart: ptr(same), RolloutComplete: tc.complete, RestartedAt: ptr(same)},
+			}
+			rotation := Synced(credential, consumers, 0, t0.Add(5*time.Minute))
+			if rotation == nil || len(rotation.Consumers) != 1 {
+				t.Fatalf("expected one consumer proof, got %#v", rotation)
+			}
+			if got := rotation.Consumers[0]; got.Status != tc.status {
+				t.Fatalf("status %s, want %s: %v", got.Status, tc.status, got.Evidence)
+			}
+		})
+	}
+}
+
 func TestSyncedRetireNeedsNoAccessData(t *testing.T) {
 	credential := rotaseerCredential(
 		syncedBinding(checkoutSS, "v2", t0.Add(40*time.Second), "v1", checkoutWL),
