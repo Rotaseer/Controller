@@ -80,6 +80,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          mkdir -p pulled
           helm pull "$CHART_REPO/rotaseer" --version "$VERSION" --destination pulled
           helm template rotaseer "pulled/rotaseer-$VERSION.tgz" --namespace rotaseer-system > rendered.yaml
           grep -q "image: \"$IMAGE:$VERSION\"" rendered.yaml
