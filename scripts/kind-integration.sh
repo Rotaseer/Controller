@@ -70,6 +70,13 @@ diagnostics() {
   kctl get clustersecretsources -o wide >&2 || true
   kctl get pods -A >&2 || true
   kctl --namespace "$RELEASE_NS" logs deploy/rotaseer-controller --tail=60 >&2 || true
+  # API answers are metadata only, so they are safe to print.
+  for dump in "$DUMPS"/rotation-*.json; do
+    [[ -f "$dump" ]] || continue
+    echo "--- $(basename "$dump")" >&2
+    jq -c '.rotation | {state, t0, consumers: [.consumers[]? | {workload: .workload.name, status, grade, evidence}]}' "$dump" >&2 || true
+  done
+  kctl --namespace checkout get pods -o wide >&2 || true
 }
 
 cleanup() {
