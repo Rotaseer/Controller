@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/riseagain-digital/rotaseer
+  CHART_REPO: oci://ghcr.io/riseagain-digital/charts
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read the version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag $GITHUB_REF_NAME is not a semantic version like v1.2.3." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the image for amd64 and arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check both architectures are in the manifest
+        run: |
+          docker buildx imagetools inspect "$IMAGE:${{ steps.version.outputs.version }}" > manifest.txt
+          cat manifest.txt
+          grep -q "linux/amd64" manifest.txt
+          grep -q "linux/arm64" manifest.txt
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
+      - name: Package and push the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          helm lint deploy/helm/rotaseer
+          helm package deploy/helm/rotaseer --version "$VERSION" --app-version "$VERSION" --destination dist
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push "dist/rotaseer-$VERSION.tgz" "$CHART_REPO"
+
+      - name: Check the chart can be pulled and rendered
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          helm pull "$CHART_REPO/rotaseer" --version "$VERSION" --destination pulled
+          helm template rotaseer "pulled/rotaseer-$VERSION.tgz" --namespace rotaseer-system > rendered.yaml
+          grep -q "image: \"$IMAGE:$VERSION\"" rendered.yaml

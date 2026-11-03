@@ -1,6 +1,7 @@
 image:
-  repository: rotaseer
-  tag: "0.2.0"
+  repository: ghcr.io/riseagain-digital/rotaseer
+  # Empty means the chart appVersion.
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

@@ -31,14 +31,32 @@ The demo uses fictional data for a company called Northwind Pay. It rotates `pro
 
 ## Quick start
 
-You need a cluster, Helm, and an image built from this repo.
+Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/riseagain-digital/rotaseer` and the chart to `oci://ghcr.io/riseagain-digital/charts/rotaseer`. The chart uses the image of its own version by default.
+
+The packages are private for now, so the cluster and Helm need a GitHub token with `read:packages`:
 
 ```sh
-docker build -t rotaseer:0.2.0 .
+echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username <github-user> --password-stdin
+
+kubectl create namespace rotaseer
+kubectl create secret docker-registry ghcr-pull --namespace rotaseer \
+  --docker-server=ghcr.io --docker-username=<github-user> --docker-password="$GITHUB_TOKEN"
+
+helm upgrade --install rotaseer oci://ghcr.io/riseagain-digital/charts/rotaseer \
+  --version 0.2.0 --namespace rotaseer \
+  --set 'imagePullSecrets[0].name=ghcr-pull' \
+  --set 'namespaces={checkout,payments}'
+```
+
+Drop the login, the pull Secret and the `imagePullSecrets` value once the packages are public.
+
+To run a local build instead, build the image and point the chart at it:
+
+```sh
+docker build -t rotaseer:dev .
 helm upgrade --install rotaseer deploy/helm/rotaseer \
   --namespace rotaseer --create-namespace \
-  --set image.repository=rotaseer \
-  --set image.tag=0.2.0 \
+  --set image.repository=rotaseer --set image.tag=dev \
   --set 'namespaces={checkout,payments}'
 ```
 
