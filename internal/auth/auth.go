@@ -86,6 +86,9 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if err != nil || (redirect.Scheme != "https" && redirect.Scheme != "http") || redirect.Host == "" {
 		return nil, errors.New("the OIDC redirect URL must be an absolute http or https URL")
 	}
+	if redirect.Path == "" || redirect.Path == "/" || strings.HasPrefix(redirect.Path, "/api/") {
+		return nil, errors.New("the OIDC redirect URL needs its own path, such as /auth/callback")
+	}
 	if cfg.UsernameClaim == "" {
 		cfg.UsernameClaim = "email"
 	}
@@ -252,7 +255,9 @@ func (a *Authenticator) identityFrom(claims map[string]interface{}) (Identity, e
 		return Identity{}, errors.New("the username claim is empty")
 	}
 	if a.cfg.UsernameClaim == "email" {
-		if verified, ok := claims["email_verified"].(bool); ok && !verified {
+		// Some issuers send the claim as a string. A missing claim is not verified.
+		verified := claims["email_verified"]
+		if verified != true && verified != "true" {
 			return Identity{}, errors.New("the email is not verified")
 		}
 	}

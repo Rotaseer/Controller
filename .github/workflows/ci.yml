@@ -42,7 +42,7 @@ jobs:
           helm template rotaseer deploy/helm/rotaseer --namespace rotaseer > /tmp/rotaseer-chart.yaml
           # yq and jq come with the ubuntu-latest runner image.
           bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart.yaml
-          helm template rotaseer deploy/helm/rotaseer --namespace rotaseer --set server.actions.enabled=true --set server.actions.oidc.issuer=https://dex.example.com --set server.actions.oidc.clientID=rotaseer --set server.actions.oidc.redirectURL=https://rotaseer.example.com/auth/callback --set server.actions.existingSecret=rotaseer-dashboard --set 'server.actions.impersonate.groups={platform}' > /tmp/rotaseer-chart-actions.yaml
+          helm template rotaseer deploy/helm/rotaseer --namespace rotaseer --set server.actions.enabled=true --set server.actions.oidc.issuer=https://dex.example.com --set server.actions.oidc.clientID=rotaseer --set server.actions.oidc.redirectURL=https://rotaseer.example.com/auth/callback --set server.actions.existingSecret=rotaseer-dashboard --set 'server.actions.impersonate.groups={platform}' --set 'server.actions.impersonate.users={ana@example.com}' > /tmp/rotaseer-chart-actions.yaml
           bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart-actions.yaml
       - name: Build container image
         run: docker build --build-context ui=.deps/UI --tag rotaseer:ci .

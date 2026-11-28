@@ -193,7 +193,7 @@ func outcomeOf(err error, dryRun bool) string {
 		return "applied"
 	case apierrors.IsForbidden(err):
 		return "forbidden"
-	case apierrors.IsConflict(err):
+	case apierrors.IsConflict(err), apierrors.IsAlreadyExists(err):
 		return "conflict"
 	case apierrors.IsNotFound(err):
 		return "not_found"

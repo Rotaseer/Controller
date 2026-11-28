@@ -164,6 +164,8 @@ func TestLoginRefusals(t *testing.T) {
 		{"wrong state", map[string]interface{}{"email": "ana@example.com"}, true, "state"},
 		{"system user", map[string]interface{}{"email": "system:admin"}, false, "identity"},
 		{"unverified email", map[string]interface{}{"email": "ana@example.com", "email_verified": false}, false, "identity"},
+		{"unverified email as a string", map[string]interface{}{"email": "ana@example.com", "email_verified": "false"}, false, "identity"},
+		{"no email_verified claim", map[string]interface{}{"email": "ana@example.com"}, false, "identity"},
 		{"no username", map[string]interface{}{}, false, "identity"},
 	}
 	for _, tc := range cases {
@@ -200,10 +202,23 @@ func TestSessionCookieCannotBeForged(t *testing.T) {
 func TestSessionExpires(t *testing.T) {
 	f := newFakeIssuer(t)
 	a := newTestAuth(t, f)
-	f.next = map[string]interface{}{"email": "ana@example.com"}
+	f.next = map[string]interface{}{"email": "ana@example.com", "email_verified": true}
 	rec := login(t, a, f, false)
+	if _, _, ok := a.Session(sessionRequest(rec)); !ok {
+		t.Fatal("the session must work before the TTL")
+	}
 	a.now = func() time.Time { return time.Now().Add(9 * time.Hour) }
 	if _, _, ok := a.Session(sessionRequest(rec)); ok {
 		t.Fatal("the session must expire after the TTL")
+	}
+}
+
+func TestRedirectURLNeedsAPath(t *testing.T) {
+	f := newFakeIssuer(t)
+	for _, redirect := range []string{"https://rotaseer.example.com", "https://rotaseer.example.com/", "https://rotaseer.example.com/api/v1/x"} {
+		_, err := New(context.Background(), Config{Issuer: f.server.URL, ClientID: "rotaseer", RedirectURL: redirect, SessionKey: []byte("0123456789abcdef0123456789abcdef")})
+		if err == nil {
+			t.Errorf("redirect %q must be refused", redirect)
+		}
 	}
 }

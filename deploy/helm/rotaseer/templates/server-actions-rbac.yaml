@@ -2,6 +2,14 @@
 {{- $component := dict "root" . "component" "server-actions" }}
 {{- $name := printf "%s-actions" (include "rotaseer.serverName" .) }}
 {{- $impersonate := .Values.server.actions.impersonate }}
+{{- if and (not $impersonate.users) (not $impersonate.anyUser) }}
+{{- fail "server.actions.impersonate.users is empty. List the users the server may act as, or set server.actions.impersonate.anyUser=true together with server.actions.oidc.prefix" }}
+{{- end }}
+{{- range $user := $impersonate.users }}
+{{- if hasPrefix "system:" (lower $user) }}
+{{- fail "server.actions.impersonate.users must not list system: users" }}
+{{- end }}
+{{- end }}
 {{- range $group := $impersonate.groups }}
 {{- if hasPrefix "system:" (lower $group) }}
 {{- fail "server.actions.impersonate.groups must not list system: groups" }}
@@ -15,6 +23,11 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+  {{- if and $impersonate.anyUser (not $impersonate.users) }}
+  annotations:
+    # Read by scripts/check-chart-rbac.sh: impersonating any user was chosen on purpose.
+    rotaseer.io/impersonate-any-user: "true"
+  {{- end }}
 rules:
   - apiGroups: [""]
     resources: ["users"]

@@ -38,9 +38,9 @@ Behind the Zscaler proxy, kind cannot start. Use k3d with the CA bundle:
 ## How dashboard actions work
 
 1. The person signs in with OIDC. The server keeps who they are in an AES-GCM sealed cookie.
-2. Every change goes to the Kubernetes API with `Impersonate-User` and `Impersonate-Group` set to that person, so their own RBAC decides. The server ServiceAccount has no write verbs of its own, only impersonation of the groups listed in `server.actions.impersonate.groups`.
+2. Every change goes to the Kubernetes API with `Impersonate-User` and `Impersonate-Group` set to that person, so their own RBAC decides. The server ServiceAccount has no write verbs of its own, only impersonation of the users in `server.actions.impersonate.users` (or any user with `anyUser=true`, on purpose) and the groups in `server.actions.impersonate.groups`.
 3. The dashboard always sends a dry run first and shows what would change. Apply only happens after Confirm.
-4. Edits use server-side apply, never forced unless the person asks to take over fields. The apply carries the resource version seen in the dry run, so a change made in between fails with a conflict. Objects managed by Argo CD, Flux or Helm can be checked but not applied.
+4. Edits use server-side apply, never forced unless the person asks to take over fields. The apply carries the resource version seen in the dry run, so a change made in between fails with a conflict. Objects managed by Argo CD, Flux or Helm can be checked but not applied; the server enforces this. New objects use create, so a race is a conflict.
 5. Every request writes an audit log line. Every applied change writes an Event on the object with the person's name.
 
 Writing new secret values is never done by the server. It stays in the CLI (`rotaseer put`).

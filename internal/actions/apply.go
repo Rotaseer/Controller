@@ -109,7 +109,9 @@ func (r *Runner) apply(ctx context.Context, id auth.Identity, req Request) Resul
 		result.ResourceVersion = current.GetResourceVersion()
 		result.Managed = managedBy(current)
 	}
-	if req.TakeOver && result.Managed != "" {
+	// A GitOps tool would put the object back on its next sync, so only a
+	// dry run is allowed, to show the diff.
+	if result.Managed != "" && (req.TakeOver || !req.DryRun) {
 		return fail("invalid", result.Managed+" manages this object. Change it in Git.")
 	}
 	result.Change = fmt.Sprintf("%s %s %s/%s", verb, req.Kind, req.Namespace, req.Name)
@@ -128,16 +130,23 @@ func (r *Runner) apply(ctx context.Context, id auth.Identity, req Request) Resul
 			obj.SetResourceVersion(req.ResourceVersion)
 		}
 	}
-	body, err := json.Marshal(obj.Object)
-	if err != nil {
-		return fail("invalid", "The manifest cannot be encoded.")
-	}
-	force := req.TakeOver
-	opts := metav1.PatchOptions{FieldManager: fieldManager, Force: &force}
+	var after *unstructured.Unstructured
+	var dryRun []string
 	if req.DryRun {
-		opts.DryRun = []string{metav1.DryRunAll}
+		dryRun = []string{metav1.DryRunAll}
 	}
-	after, err := resource.Patch(ctx, req.Name, types.ApplyPatchType, body, opts)
+	if current == nil {
+		// Create, not apply, so an object someone made after the check is a
+		// conflict instead of a merge.
+		after, err = resource.Create(ctx, obj, metav1.CreateOptions{FieldManager: fieldManager, DryRun: dryRun})
+	} else {
+		body, encodeErr := json.Marshal(obj.Object)
+		if encodeErr != nil {
+			return fail("invalid", "The manifest cannot be encoded.")
+		}
+		force := req.TakeOver
+		after, err = resource.Patch(ctx, req.Name, types.ApplyPatchType, body, metav1.PatchOptions{FieldManager: fieldManager, Force: &force, DryRun: dryRun})
+	}
 	if err != nil {
 		outcome := outcomeOf(err, req.DryRun)
 		if outcome == "conflict" || outcome == "invalid" {
@@ -149,10 +158,9 @@ func (r *Runner) apply(ctx context.Context, id auth.Identity, req Request) Resul
 		return result
 	}
 	result.Diff = lineDiff(before, view(after))
-	switch {
-	case result.Diff == "" && req.DryRun:
+	if result.Diff == "" {
 		result.Outcome = "unchanged"
-	default:
+	} else {
 		result.Outcome = outcomeOf(nil, req.DryRun)
 	}
 	r.log(id, req, result.Outcome)
@@ -242,6 +250,9 @@ func managedBy(u *unstructured.Unstructured) string {
 	annotations, labels := u.GetAnnotations(), u.GetLabels()
 	switch {
 	case annotations["argocd.argoproj.io/tracking-id"] != "" || labels["argocd.argoproj.io/instance"] != "":
+		return "Argo CD"
+	case labels["app.kubernetes.io/instance"] != "" && labels["app.kubernetes.io/managed-by"] != "Helm":
+		// Argo CD label tracking sets only this label.
 		return "Argo CD"
 	case labels["kustomize.toolkit.fluxcd.io/name"] != "" || labels["helm.toolkit.fluxcd.io/name"] != "":
 		return "Flux"

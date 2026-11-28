@@ -144,13 +144,21 @@ func TestApplyTakeOver(t *testing.T) {
 	}
 
 	managed := object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "orders-db")
-	managed.SetLabels(map[string]string{"argocd.argoproj.io/instance": "payments"})
+	managed.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "payments:rotaseer.io/SyncedSecret:billing/orders-db"})
 	if _, err := f.dynamic.Resource(syncedSecrets).Namespace("billing").Update(context.Background(), managed, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	res = f.runner.Run(context.Background(), ana, Request{Action: Apply, Kind: "SyncedSecret", Namespace: "billing", Name: "orders-db", Manifest: editedSynced, DryRun: true, TakeOver: true})
 	if res.Outcome != "invalid" || len(r.calls) != 1 {
 		t.Fatalf("take over of a GitOps object = %+v", res)
+	}
+	res = f.runner.Run(context.Background(), ana, Request{Action: Apply, Kind: "SyncedSecret", Namespace: "billing", Name: "orders-db", Manifest: editedSynced, ResourceVersion: "1"})
+	if res.Outcome != "invalid" || len(r.calls) != 1 {
+		t.Fatalf("a real apply on a GitOps object must be refused by the server, got %+v", res)
+	}
+	res = f.runner.Run(context.Background(), ana, Request{Action: Apply, Kind: "SyncedSecret", Namespace: "billing", Name: "orders-db", Manifest: editedSynced, DryRun: true})
+	if res.Outcome != "allowed" || res.Managed != "Argo CD" {
+		t.Fatalf("a dry run on a GitOps object must still show the diff, got %+v", res)
 	}
 }
 
@@ -209,7 +217,19 @@ func TestManagedBy(t *testing.T) {
 	u := object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")
 	u.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "app:rotaseer.io/SyncedSecret:billing/a"})
 	if managedBy(u) != "Argo CD" {
-		t.Fatal("Argo CD tracking must be detected")
+		t.Fatal("Argo CD annotation tracking must be detected")
+	}
+	u = object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")
+	u.SetLabels(map[string]string{"app.kubernetes.io/instance": "payments"})
+	if managedBy(u) != "Argo CD" {
+		t.Fatal("Argo CD label tracking must be detected")
+	}
+	u.SetLabels(map[string]string{"app.kubernetes.io/instance": "payments", "app.kubernetes.io/managed-by": "Helm"})
+	if managedBy(u) != "Helm" {
+		t.Fatal("Helm must be detected")
+	}
+	if managedBy(object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")) != "" {
+		t.Fatal("an object without tracking is not managed")
 	}
 }
 
@@ -226,3 +246,28 @@ func TestLineDiff(t *testing.T) {
 type errors409 string
 
 func (e errors409) Error() string { return string(e) }
+
+func TestCreateRaceIsAConflict(t *testing.T) {
+	f := newFixture(t)
+	f.dynamic.PrependReactor("create", "syncedsecrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Group: "rotaseer.io", Resource: "syncedsecrets"}, "new-db")
+	})
+	manifest := strings.ReplaceAll(editedSynced, "orders-db", "new-db")
+	res := f.runner.Run(context.Background(), ana, Request{Action: Apply, Kind: "SyncedSecret", Namespace: "billing", Name: "new-db", Manifest: manifest, ResourceVersion: newObject})
+	if res.Outcome != "conflict" {
+		t.Fatalf("an object created after the check must be a conflict, not a merge, got %+v", res)
+	}
+}
+
+func TestRealApplyWithoutChangeRecordsNothing(t *testing.T) {
+	f := newFixture(t)
+	f.dynamic.PrependReactor("patch", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "orders-db"), nil
+	})
+	manifest := "apiVersion: rotaseer.io/v1alpha1\nkind: SyncedSecret\nmetadata: {name: orders-db}\nspec: {}\n"
+	res := f.runner.Run(context.Background(), ana, Request{Action: Apply, Kind: "SyncedSecret", Namespace: "billing", Name: "orders-db", Manifest: manifest, ResourceVersion: "1"})
+	events, _ := f.events.CoreV1().Events("billing").List(context.Background(), metav1.ListOptions{})
+	if res.Outcome != "unchanged" || len(events.Items) != 0 {
+		t.Fatalf("result = %+v, events = %d", res, len(events.Items))
+	}
+}

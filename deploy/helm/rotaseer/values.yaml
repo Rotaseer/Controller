@@ -88,9 +88,11 @@ server:
     #   --from-literal=client-secret=... --from-literal=session-key="$(openssl rand -base64 32)"
     existingSecret: ""
     impersonate:
-      # Users the server may act as. Empty means any user; set a prefix so they
-      # cannot match built-in users.
+      # Users the server may act as. Required unless anyUser is true.
       users: []
+      # Let the server act as any user, built-in users such as
+      # system:kube-controller-manager included. Only with oidc.prefix set.
+      anyUser: false
       # Groups the server may act as, after the prefix. Other groups are dropped.
       # Never list system: groups.
       groups: []

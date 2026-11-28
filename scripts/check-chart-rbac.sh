@@ -61,6 +61,7 @@ problems="$(yq ea -o=json '[.]' "$rendered" | jq -r '
       | group_by(.key) | map({key: .[0].key, value: map(.value)}) | from_entries) as $accounts
   | (if ($roles | length) == 0 then "No Role or ClusterRole found in the rendered chart." else empty end),
     ($roles[] | (.kind + "/" + .metadata.name) as $role | .kind as $kind | component as $component |
+      ((.metadata.annotations // {})["rotaseer.io/impersonate-any-user"] == "true") as $anyUser |
       (if ($component != "server" and $component != "controller" and $component != "server-actions")
         then "\($role) has no app.kubernetes.io/component label of server, server-actions or controller." else empty end),
       ((.rules // [])[] |
@@ -80,6 +81,8 @@ problems="$(yq ea -o=json '[.]' "$rendered" | jq -r '
               then "\($role) may only grant impersonate on core users or groups." else empty end),
             (if $resources == ["groups"] and ((.resourceNames // []) | length) == 0
               then "\($role) grants impersonate on every group. List the groups in resourceNames." else empty end),
+            (if $resources == ["users"] and ((.resourceNames // []) | length) == 0 and ($anyUser | not)
+              then "\($role) grants impersonate on every user, built-in users included. List the users, or set server.actions.impersonate.anyUser on purpose." else empty end),
             ((.resourceNames // [])[] | select(ascii_downcase | startswith("system:")) | "\($role) may impersonate the reserved name \(.).")
           else
             (if ($groups == [""] and $resources == ["events"] and $verbs == ["create"]) | not

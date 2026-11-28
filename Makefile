@@ -19,7 +19,7 @@ chart:
 	$(HELM) lint $(CHART)
 	$(HELM) template rotaseer $(CHART) --namespace rotaseer > /tmp/rotaseer-chart.yaml
 	bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart.yaml
-	$(HELM) template rotaseer $(CHART) --namespace rotaseer --set server.actions.enabled=true --set server.actions.oidc.issuer=https://dex.example.com --set server.actions.oidc.clientID=rotaseer --set server.actions.oidc.redirectURL=https://rotaseer.example.com/auth/callback --set server.actions.existingSecret=rotaseer-dashboard --set 'server.actions.impersonate.groups={platform}' > /tmp/rotaseer-chart-actions.yaml
+	$(HELM) template rotaseer $(CHART) --namespace rotaseer --set server.actions.enabled=true --set server.actions.oidc.issuer=https://dex.example.com --set server.actions.oidc.clientID=rotaseer --set server.actions.oidc.redirectURL=https://rotaseer.example.com/auth/callback --set server.actions.existingSecret=rotaseer-dashboard --set 'server.actions.impersonate.groups={platform}' --set 'server.actions.impersonate.users={ana@example.com}' > /tmp/rotaseer-chart-actions.yaml
 	bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart-actions.yaml
 
 image:
