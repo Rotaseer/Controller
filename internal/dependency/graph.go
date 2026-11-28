@@ -3,7 +3,7 @@ package dependency
 import (
 	"sort"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func Build(externalSecrets []model.ExternalSecret, workloads []model.Workload) []model.Dependency {

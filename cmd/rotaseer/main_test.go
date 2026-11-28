@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/riseagain-digital/rotaseer/internal/config"
-	"github.com/riseagain-digital/rotaseer/internal/controller"
+	"github.com/Rotaseer/Controller/internal/config"
+	"github.com/Rotaseer/Controller/internal/controller"
 )
 
 func TestParseServerArgs(t *testing.T) {

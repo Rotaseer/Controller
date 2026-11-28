@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 	corev1 "k8s.io/api/core/v1"
 )
 

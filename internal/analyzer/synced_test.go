@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func awsSource(kind, namespace, name string) model.Source {

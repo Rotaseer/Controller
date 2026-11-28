@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 

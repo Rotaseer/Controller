@@ -12,16 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/analyzer"
-	"github.com/riseagain-digital/rotaseer/internal/api"
-	"github.com/riseagain-digital/rotaseer/internal/convert"
-	"github.com/riseagain-digital/rotaseer/internal/crypt"
-	"github.com/riseagain-digital/rotaseer/internal/model"
-	"github.com/riseagain-digital/rotaseer/internal/verify"
+	"github.com/Rotaseer/Controller/internal/analyzer"
+	"github.com/Rotaseer/Controller/internal/api"
+	"github.com/Rotaseer/Controller/internal/model"
+	"github.com/Rotaseer/Controller/internal/verify"
+	"github.com/Rotaseer/Controller/pkg/convert"
+	"github.com/Rotaseer/Controller/pkg/crypt"
 )
 
 func main() {
-	out := flag.String("out", "frontend/src/demo/fixture.json", "path of the JSON file to write")
+	out := flag.String("out", "../UI/src/demo/fixture.json", "path of the JSON file to write")
 	flag.Parse()
 	fixture, err := Build()
 	if err != nil {

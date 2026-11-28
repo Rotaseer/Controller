@@ -120,7 +120,7 @@ The check fails the build on:
 
 ## CLI and the encrypted file format
 
-The format is in [cli.md](cli.md#file-format).
+The format is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#file-format).
 
 | Threat | Controls | Residual risk |
 |---|---|---|

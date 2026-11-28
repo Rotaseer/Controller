@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/api/v1alpha1"
-	"github.com/riseagain-digital/rotaseer/internal/provider"
+	"github.com/Rotaseer/Controller/api/v1alpha1"
+	"github.com/Rotaseer/Controller/pkg/provider"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"

@@ -10,7 +10,7 @@ Rotaseer is one binary, `rotaseer`, built into one image. It replaces External S
 | Server (API and dashboard) | `rotaseer server` | Second Deployment, same image, its own ServiceAccount | No | Nothing |
 | CLI | `rotaseer keygen`, `encrypt`, `decrypt`, `edit`, `convert`, `get-versions`, `put` | Your laptop or CI | `decrypt` and `edit` read local files. `put` writes to a provider. `get-versions` reads metadata only | Local files, and remote versions with `put` |
 
-`cmd/rotaseer/main.go` handles `controller` and `server`. Every other command goes to `internal/cli.Run`. The CLI is described in [cli.md](cli.md).
+`cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), described in its [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md).
 
 ```mermaid
 flowchart LR
@@ -115,7 +115,7 @@ This needs the chart value `controller.rollout.auto=true`, the default. It adds 
 
 ## Providers
 
-Every provider implements one interface in `internal/provider`:
+Every provider implements one interface in `pkg/provider`:
 
 ```go
 type Provider interface {
@@ -261,7 +261,7 @@ ESO objects stay visible while a cluster moves over. The server lists them read-
 - For an ExternalSecret owned by a ClusterExternalSecret, the force sync and refresh fixes patch the parent once, because the parent removes annotations set on its children.
 - Each ESO credential gets a note with the migration command: `kubectl get externalsecret <n> -n <ns> -o yaml | rotaseer convert eso -`.
 
-`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](cli.md#convert-eso).
+`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#convert-eso).
 
 ## Read-only API
 
@@ -274,7 +274,7 @@ All routes are `GET`. List routes take `search`, `namespace`, `limit` (1 to 200)
 
 ## Demo
 
-`cmd/demo-fixture` runs the real grouping, plan, verifier, encryption and convert code on the fictional Northwind Pay cluster and writes `frontend/src/demo/fixture.json`, which the frontend loads.
+`cmd/demo-fixture` runs the real grouping, plan, verifier, encryption and convert code on the fictional Northwind Pay cluster and writes `src/demo/fixture.json` in the Rotaseer/UI repo, which the frontend loads.
 
 - Four sources: `aws-prod`, `gcp-analytics`, `vault-platform` and `ledger/ledger-keyvault` (Azure, not Ready with `Unauthorized`).
 - 8 SyncedSecrets in 8 namespaces, and one credential imported from ESO, `legacy/partner-webhook`.

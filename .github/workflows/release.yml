@@ -13,14 +13,20 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/riseagain-digital/rotaseer
-  CHART_REPO: oci://ghcr.io/riseagain-digital/charts
+  IMAGE: ghcr.io/rotaseer/controller
+  CHART_REPO: oci://ghcr.io/rotaseer/charts
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Check out the UI
+        uses: actions/checkout@v6
+        with:
+          repository: Rotaseer/UI
+          token: ${{ secrets.ROTASEER_REPOS_TOKEN }}
+          path: .deps/UI
 
       - name: Read the version from the tag
         id: version
@@ -44,6 +50,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          build-contexts: ui=.deps/UI
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

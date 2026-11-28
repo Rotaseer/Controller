@@ -8,9 +8,13 @@
 #   E2E_SKIP_BUILD  1 to use an existing rotaseer:e2e image instead of docker build
 #   E2E_K3D_ARGS    extra arguments for k3d cluster create
 #   E2E_KEEP        1 to keep the cluster after the run
+#   UI_DIR          clone of Rotaseer/UI, ../UI by default
+#   CLI_DIR         clone of Rotaseer/CLI, ../CLI by default
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+UI_DIR="${UI_DIR:-$ROOT/../UI}"
+CLI_DIR="${CLI_DIR:-$ROOT/../CLI}"
 RUNTIME="${E2E_RUNTIME:-kind}"
 CLUSTER="${E2E_CLUSTER:-rotaseer-e2e}"
 IMAGE_REPO="rotaseer"
@@ -115,9 +119,12 @@ kctl get nodes
 
 step "Build the image and the CLI"
 if [[ "${E2E_SKIP_BUILD:-0}" != "1" ]]; then
-  docker build --tag "$IMAGE" "$ROOT"
+  docker build --build-context ui="$UI_DIR" --tag "$IMAGE" "$ROOT"
 fi
-(cd "$ROOT" && go build -o "$BIN" ./cmd/rotaseer)
+# Build the CLI against this checkout of the controller, not the released module.
+GOWORK_FILE="$(mktemp -d)/go.work"
+(cd "$(dirname "$GOWORK_FILE")" && go work init "$CLI_DIR" "$ROOT")
+(cd "$CLI_DIR" && GOWORK="$GOWORK_FILE" go build -o "$BIN" ./cmd/rotaseer)
 for image in "${EXTRA_IMAGES[@]}"; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 done

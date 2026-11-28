@@ -1,4 +1,4 @@
-module github.com/riseagain-digital/rotaseer
+module github.com/Rotaseer/Controller
 
 go 1.26.0
 

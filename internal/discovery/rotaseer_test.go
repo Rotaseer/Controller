@@ -19,7 +19,7 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func syncedEvent(namespace, name, note string, at time.Time) *corev1.Event {

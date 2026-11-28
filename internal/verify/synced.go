@@ -3,7 +3,7 @@ package verify
 import (
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 // Synced grades the latest rotation of a Rotaseer credential. The SyncedSecret

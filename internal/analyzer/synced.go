@@ -3,7 +3,7 @@ package analyzer
 import (
 	"strings"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 // addSyncedSecrets adds one binding per SyncedSecret and remote key. A

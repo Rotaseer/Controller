@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/dependency"
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/dependency"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func TestAnalyzeSeparatesSyncPropagationAndApplicationVerification(t *testing.T) {

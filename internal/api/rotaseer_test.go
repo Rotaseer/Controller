@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/analyzer"
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/analyzer"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func rotaseerSnapshot() model.Snapshot {

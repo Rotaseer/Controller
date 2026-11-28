@@ -1,11 +1,11 @@
 GO ?= go
-NPM ?= npm
+UI ?= ../UI
 HELM ?= helm
 CHART := deploy/helm/rotaseer
 
-.PHONY: test backend frontend chart image integration build
+.PHONY: test backend chart image integration build fixture
 
-test: backend frontend chart
+test: backend chart
 
 backend:
 	$(GO) test ./...
@@ -15,18 +15,16 @@ backend:
 build:
 	$(GO) build -o bin/rotaseer ./cmd/rotaseer
 
-frontend:
-	cd frontend && $(NPM) ci --no-audit --no-fund
-	cd frontend && $(NPM) test
-	cd frontend && $(NPM) run build
-
 chart:
 	$(HELM) lint $(CHART)
 	$(HELM) template rotaseer $(CHART) --namespace rotaseer > /tmp/rotaseer-chart.yaml
 	bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart.yaml
 
 image:
-	docker build --tag rotaseer:0.2.0 .
+	docker build --build-context ui=$(UI) --tag rotaseer:dev .
 
 integration:
 	bash scripts/kind-integration.sh
+
+fixture:
+	go run ./cmd/demo-fixture -out $(UI)/src/demo/fixture.json

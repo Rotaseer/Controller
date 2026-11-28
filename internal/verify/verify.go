@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 const (

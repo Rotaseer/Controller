@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 func TestPublishTracksNormalizedChangesAndKeepsBoundedHistory(t *testing.T) {

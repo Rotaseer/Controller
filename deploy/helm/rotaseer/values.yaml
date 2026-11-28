@@ -1,5 +1,5 @@
 image:
-  repository: ghcr.io/riseagain-digital/rotaseer
+  repository: ghcr.io/rotaseer/controller
   # Empty means the chart appVersion.
   tag: ""
   pullPolicy: IfNotPresent

@@ -15,12 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/api"
-	"github.com/riseagain-digital/rotaseer/internal/cli"
-	"github.com/riseagain-digital/rotaseer/internal/config"
-	"github.com/riseagain-digital/rotaseer/internal/controller"
-	"github.com/riseagain-digital/rotaseer/internal/discovery"
-	"github.com/riseagain-digital/rotaseer/internal/state"
+	"github.com/Rotaseer/Controller/internal/api"
+	"github.com/Rotaseer/Controller/internal/config"
+	"github.com/Rotaseer/Controller/internal/controller"
+	"github.com/Rotaseer/Controller/internal/discovery"
+	"github.com/Rotaseer/Controller/internal/state"
 )
 
 func main() {
@@ -45,8 +44,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return runServer(ctx, args[1:], stdout, stderr)
 		}
 	}
-	return cli.Run(ctx, args, stdout, stderr)
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
+	return 2
 }
+
+const usage = `Usage: rotaseer <command> [flags]
+
+Commands:
+  controller  Sync SecretSources into Kubernetes Secrets
+  server      Serve the API and the dashboard
+
+The rotaseer CLI is in https://github.com/Rotaseer/CLI.
+`
 
 func runController(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	opts, err := controller.ParseOptions(args)

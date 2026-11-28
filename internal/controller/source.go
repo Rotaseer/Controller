@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/api/v1alpha1"
-	"github.com/riseagain-digital/rotaseer/internal/provider"
+	"github.com/Rotaseer/Controller/api/v1alpha1"
+	"github.com/Rotaseer/Controller/pkg/provider"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

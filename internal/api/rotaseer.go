@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/internal/model"
+	"github.com/Rotaseer/Controller/internal/model"
 )
 
 // SourceSummary is one row of the source list. It never holds auth material.

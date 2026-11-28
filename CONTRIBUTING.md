@@ -4,34 +4,33 @@ Keep changes small and keep the security model in [docs/threat-model.md](docs/th
 
 ## Layout
 
-- `cmd/rotaseer`: the one binary. `controller` and `server` start the cluster components, every other command goes to `internal/cli`.
+- `cmd/rotaseer`: the cluster binary, with the `controller` and `server` commands. The CLI is in [Rotaseer/CLI](https://github.com/Rotaseer/CLI) and the dashboard in [Rotaseer/UI](https://github.com/Rotaseer/UI).
 - `api/v1alpha1`: the `rotaseer.io` types, with hand-written deepcopy.
-- `internal/controller`: the sync engine. `internal/provider`: the provider interface, errors and the five providers.
-- `internal/cli`, `internal/crypt`, `internal/convert`: the CLI, the encrypted file format and the ESO converter.
+- `internal/controller`: the sync engine.
+- `pkg/provider`, `pkg/crypt`, `pkg/convert`: the providers, the encrypted file format and the ESO converter. They are public because the CLI imports them, so a breaking change here needs a matching change in the CLI.
 - `internal/discovery`, `internal/analyzer`, `internal/verify`, `internal/api`: the server.
-- `deploy/helm/rotaseer`: the chart and the CRDs. `frontend`: the dashboard.
+- `deploy/helm/rotaseer`: the chart and the CRDs. 
 
 ## Local checks
 
     go test ./...
     go vet ./...
     gofmt -l .
-    cd frontend && npm ci && npm test && npm run build
     helm lint deploy/helm/rotaseer
     helm template rotaseer deploy/helm/rotaseer -n rotaseer > /tmp/rotaseer-chart.yaml
     bash scripts/check-chart-rbac.sh /tmp/rotaseer-chart.yaml
 
-`make test` runs the backend, frontend and chart checks. `make build` writes `bin/rotaseer`.
+`make test` runs the backend and chart checks. `make image` needs a clone of Rotaseer/UI in `../UI`. `make build` writes `bin/rotaseer`.
 
-If you change the plan rules, the verifier, the CLI or the converter, rebuild the demo data:
+If you change the plan rules, the verifier, the encrypted file format or the converter, rebuild the demo data in the UI clone and commit it there:
 
-    go run ./cmd/demo-fixture -out frontend/src/demo/fixture.json
+    make fixture
 
 If you change the converter output on purpose, refresh its golden files:
 
-    go test ./internal/convert -update
+    go test ./pkg/convert -update
 
-The end to end test builds the image, installs the chart, runs Vault in dev mode and checks sync, rollout, grades, RBAC, `rotaseer put`, the ESO import view and `rotaseer convert`. The manifests are in `deploy/e2e`. It needs Docker, kind v0.33 or newer, kubectl, Helm, Go, curl and jq. CI runs it with kind:
+The end to end test builds the image, installs the chart, runs Vault in dev mode and checks sync, rollout, grades, RBAC, `rotaseer put`, the ESO import view and `rotaseer convert`. The manifests are in `deploy/e2e`. It needs Docker, kind v0.33 or newer, kubectl, Helm, Go, curl and jq. It builds the CLI from `../CLI` against this checkout. CI runs it with kind:
 
     bash scripts/kind-integration.sh
 

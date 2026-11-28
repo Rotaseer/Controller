@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/riseagain-digital/rotaseer/api/v1alpha1"
-	"github.com/riseagain-digital/rotaseer/internal/workloads"
+	"github.com/Rotaseer/Controller/api/v1alpha1"
+	"github.com/Rotaseer/Controller/internal/workloads"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

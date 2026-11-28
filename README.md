@@ -8,7 +8,7 @@
 <p align="center">Sync secrets into Kubernetes, see every secret in one place, and rotate them with proof that each consumer picked up the new version.</p>
 
 <p align="center">
-  <a href="https://github.com/RiseAgain-Digital/Rotaseer/actions/workflows/ci.yml"><img src="https://github.com/RiseAgain-Digital/Rotaseer/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Rotaseer/Controller/actions/workflows/ci.yml"><img src="https://github.com/Rotaseer/Controller/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/go-1.26-17756f" alt="Go 1.26">
   <a href="https://riseagain-digital.github.io/rotaseer-demo/"><img src="https://img.shields.io/badge/demo-try%20it-17756f" alt="Try the demo"></a>
 </p>
@@ -31,7 +31,7 @@ The demo uses fictional data for a company called Northwind Pay. It rotates `pro
 
 ## Quick start
 
-Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/riseagain-digital/rotaseer` and the chart to `oci://ghcr.io/riseagain-digital/charts/rotaseer`. The chart uses the image of its own version by default.
+Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts/rotaseer`. The chart uses the image of its own version by default.
 
 The packages are private for now, so the cluster and Helm need a GitHub token with `read:packages`:
 
@@ -42,8 +42,8 @@ kubectl create namespace rotaseer
 kubectl create secret docker-registry ghcr-pull --namespace rotaseer \
   --docker-server=ghcr.io --docker-username=<github-user> --docker-password="$GITHUB_TOKEN"
 
-helm upgrade --install rotaseer oci://ghcr.io/riseagain-digital/charts/rotaseer \
-  --version 0.2.0 --namespace rotaseer \
+helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
+  --version 0.3.0 --namespace rotaseer \
   --set 'imagePullSecrets[0].name=ghcr-pull' \
   --set 'namespaces={checkout,payments}'
 ```
@@ -184,7 +184,7 @@ rotaseer decrypt -i key.txt orders.enc.yaml
 rotaseer edit -i key.txt orders.enc.yaml
 ```
 
-Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The file format and every command are in [docs/cli.md](docs/cli.md).
+Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The CLI lives in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), with the file format and every command in its `docs/cli.md`.
 
 ## Migrate from ESO
 
@@ -286,30 +286,27 @@ go run ./cmd/rotaseer server --context my-cluster --namespaces checkout,payments
 
 The controller needs the CRDs from `deploy/helm/rotaseer/crds` in the cluster. Always pass `--context`. Without it the current kubeconfig context is used. Every command has `--help`.
 
-In another terminal, start the dashboard. Vite proxies `/api` to `127.0.0.1:8080`.
-
-```sh
-cd frontend
-npm ci
-npm run dev
-```
+The dashboard is in [Rotaseer/UI](https://github.com/Rotaseer/UI). Clone it next to this repo and run `npm ci && npm run dev` there. Vite proxies `/api` to `127.0.0.1:8080`.
 
 To rebuild the demo data after changing the plan rules, the verifier, the CLI or the converter:
 
 ```sh
-go run ./cmd/demo-fixture -out frontend/src/demo/fixture.json
+make fixture   # writes ../UI/src/demo/fixture.json
 ```
 
-The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. It expects clones of Rotaseer/UI and Rotaseer/CLI next to this repo, or `UI_DIR` and `CLI_DIR`. `make image` builds the image with the UI from `../UI`. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## How the demo is published
+## Repos
 
-This repo is private and the org is on GitHub Free, which has no Pages for private repos. The [Pages workflow](.github/workflows/pages.yml) tests and builds the frontend with `VITE_DEMO_MODE=true` and pushes `frontend/dist` to the public [RiseAgain-Digital/rotaseer-demo](https://github.com/RiseAgain-Digital/rotaseer-demo) repo, which serves it from `main`. It runs on pushes to `main` that touch `frontend/`, or by hand. It authenticates with the `DEMO_DEPLOY_KEY` secret, the private half of a write deploy key on `rotaseer-demo`.
+- [Rotaseer/Controller](https://github.com/Rotaseer/Controller): this repo. The controller, the server, the CRDs, the chart and the shared Go packages in `api/v1alpha1` and `pkg/` (providers, encrypted file format, ESO converter).
+- [Rotaseer/UI](https://github.com/Rotaseer/UI): the dashboard and the public demo. The image built here bundles it.
+- [Rotaseer/CLI](https://github.com/Rotaseer/CLI): the `rotaseer` CLI. It imports `api/v1alpha1` and `pkg/` from this repo.
+
+CI checks out the other two repos with the `ROTASEER_REPOS_TOKEN` secret, a token that can read the Rotaseer org.
 
 ## Docs
 
 - [docs/architecture.md](docs/architecture.md): components, CRDs, sync, rollout, plan rules, verification and the ESO import view.
-- [docs/cli.md](docs/cli.md): CLI commands and the encrypted file format.
 - [docs/threat-model.md](docs/threat-model.md): what the controller, server and CLI can reach, and the risks.
 - [docs/decision.md](docs/decision.md): the product decisions, newest first.
 - [docs/trial-2026-11-02.md](docs/trial-2026-11-02.md): the day-30 trial against ESO and External Secrets Inc.
