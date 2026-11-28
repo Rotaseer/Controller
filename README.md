@@ -337,6 +337,7 @@ All three are private. CI reads the other two with the `ROTASEER_REPOS_TOKEN` se
 
 ## Docs
 
+- [docs/presentation/index.html](docs/presentation/index.html): a short slide deck on the problem and the solution. Open it in a browser, arrows move between slides.
 - [docs/architecture.md](docs/architecture.md): components, CRDs, sync, rollout, plan rules, verification and the ESO import view.
 - [docs/threat-model.md](docs/threat-model.md): what the controller, server and CLI can reach, and the risks.
 - [docs/decision.md](docs/decision.md): the product decisions, newest first.

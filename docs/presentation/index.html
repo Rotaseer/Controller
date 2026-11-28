@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotaseer</title>
+<meta name="description" content="Rotaseer: rotate a secret in Kubernetes and prove every app has the new one.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --mineral: #f2f4f3;
+  --paper: #ffffff;
+  --ink: #17211f;
+  --graphite: #4d5a57;
+  --rule: #d3dad8;
+  --verdigris: #17756f;
+  --verdigris-wash: #ddeeeb;
+  --carmine: #b42335;
+  --carmine-wash: #f7e3e6;
+  --ochre: #8a5200;
+  --ochre-wash: #f5ead8;
+  --ring: #17756f;
+  --sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mineral: #121a19; --paper: #1a2422; --ink: #eef2f1; --graphite: #a9b6b3; --rule: #33413e;
+    --verdigris: #4fb3a9; --verdigris-wash: #183a37; --carmine: #f0717f; --carmine-wash: #3d1d22;
+    --ochre: #e0a54a; --ochre-wash: #3a2c14; --ring: #4fb3a9; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --mineral: #121a19; --paper: #1a2422; --ink: #eef2f1; --graphite: #a9b6b3; --rule: #33413e;
+  --verdigris: #4fb3a9; --verdigris-wash: #183a37; --carmine: #f0717f; --carmine-wash: #3d1d22;
+  --ochre: #e0a54a; --ochre-wash: #3a2c14; --ring: #4fb3a9; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--mineral);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+code, .cmd { font-family: var(--mono); font-size: 0.92em; }
+a { color: var(--verdigris); text-underline-offset: 0.18em; }
+:focus-visible { outline: 3px solid var(--verdigris); outline-offset: 3px; border-radius: 4px; }
+
+/* Stage: a fixed 1600x900 canvas, scaled to fit the window. */
+.viewport { position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden; }
+.stage { width: 1600px; height: 900px; position: relative; transform-origin: center; flex: none; }
+.slide {
+  position: absolute; inset: 0;
+  padding: 112px 136px 120px;
+  display: flex; flex-direction: column;
+  visibility: hidden; opacity: 0;
+  transition: opacity 240ms ease, visibility 0s linear 240ms;
+}
+.slide.is-current { visibility: visible; opacity: 1; transition: opacity 240ms ease; }
+
+/* Type scale: 16 / 20 / 25 / 31 / 49 / 76 / 118 */
+h1, h2, h3, p { margin: 0; }
+.display { font-size: 118px; line-height: 0.98; font-weight: 800; letter-spacing: -0.035em; max-width: 13ch; }
+.title { font-size: 76px; line-height: 1.02; font-weight: 800; letter-spacing: -0.03em; max-width: 18ch; }
+.lede { font-size: 31px; line-height: 1.35; color: var(--graphite); max-width: 40ch; margin-top: 36px; }
+.body { font-size: 25px; line-height: 1.45; color: var(--graphite); max-width: 46ch; }
+h3 { font-size: 31px; line-height: 1.2; font-weight: 800; letter-spacing: -0.01em; }
+.small { font-size: 20px; color: var(--graphite); }
+.push { margin-top: auto; }
+
+/* Brand */
+.brand { display: flex; align-items: center; gap: 22px; }
+.brand svg { width: 76px; height: 76px; }
+.brand span { font-size: 49px; font-weight: 800; letter-spacing: -0.02em; }
+.ring { stroke: var(--ring); }
+.ring-head { fill: var(--ring); }
+.core { fill: var(--ink); }
+
+/* Slide 2: the chain of questions */
+.chain { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin-top: 88px; position: relative; }
+.chain::before { content: ""; position: absolute; left: 24px; right: 24px; top: 23px; height: 3px; background: var(--rule); }
+.link { position: relative; padding-right: 28px; }
+.dot { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 25px; position: relative; background: var(--ochre-wash); color: var(--ochre); border: 3px solid var(--ochre); }
+.dot.done { background: var(--verdigris); color: var(--paper); border-color: var(--verdigris); }
+.link p { font-size: 25px; line-height: 1.3; font-weight: 600; margin-top: 28px; max-width: 11ch; }
+.link .tool { font-size: 20px; font-weight: 400; color: var(--graphite); margin-top: 10px; }
+
+/* Slide 3: two outcomes */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; margin-top: 80px; }
+.outcome { border-top: 6px solid var(--carmine); padding-top: 32px; }
+.outcome h3 { margin-bottom: 18px; }
+
+/* Slide 4: three questions */
+.questions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 64px; margin-top: 84px; }
+.questions h3 { font-size: 39px; line-height: 1.12; margin-bottom: 22px; letter-spacing: -0.02em; }
+.questions .body { font-size: 23px; }
+.mark-line { width: 64px; height: 6px; background: var(--verdigris); margin-bottom: 30px; border-radius: 3px; }
+
+/* Slide 5: architecture */
+.arch { display: grid; grid-template-columns: 1fr 560px; gap: 72px; margin-top: 64px; align-items: start; }
+.arch svg { width: 100%; height: auto; }
+.arch text { font-family: var(--sans); fill: var(--ink); }
+.arch .box { fill: var(--paper); stroke: var(--rule); stroke-width: 2; }
+.arch .box.key { stroke: var(--verdigris); stroke-width: 3; }
+.arch .sub { fill: var(--graphite); font-size: 17px; }
+.arch .edge { stroke: var(--graphite); stroke-width: 2.5; fill: none; }
+.arch .edge.value { stroke: var(--verdigris); stroke-width: 3.5; }
+.arch .edge.meta { stroke-dasharray: 7 7; }
+.arch .edge-label { fill: var(--graphite); font-size: 16px; }
+.parts { display: grid; gap: 34px; }
+.parts h3 { font-size: 25px; margin-bottom: 8px; }
+.parts p { font-size: 21px; color: var(--graphite); line-height: 1.4; }
+
+/* Slide 6: the rotation, step by step */
+.rotation { display: grid; grid-template-columns: 430px 1fr; gap: 72px; margin-top: 52px; flex: 1; min-height: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; align-content: start; }
+.steps button {
+  width: 100%; text-align: left; display: grid; grid-template-columns: 46px 1fr; gap: 18px; align-items: center;
+  font: inherit; color: var(--graphite); background: transparent; border: 0; border-radius: 12px; padding: 14px 16px; cursor: pointer;
+}
+.steps button:hover { background: var(--paper); }
+.steps .n { width: 46px; height: 46px; border-radius: 50%; border: 2.5px solid var(--rule); display: grid; place-items: center; font-weight: 800; font-size: 20px; }
+.steps .t { font-size: 25px; font-weight: 600; line-height: 1.2; }
+.steps .t code { display: block; font-size: 18px; font-weight: 400; margin-top: 4px; }
+.steps [aria-current="step"] { background: var(--paper); color: var(--ink); }
+.steps [aria-current="step"] .n { border-color: var(--verdigris); background: var(--verdigris); color: var(--paper); }
+.steps .past .n { border-color: var(--verdigris); color: var(--verdigris); }
+.panel { background: var(--paper); border-radius: 20px; padding: 40px 44px; display: flex; flex-direction: column; border: 1px solid var(--rule); }
+.source-line { display: flex; align-items: center; gap: 16px; font-size: 21px; color: var(--graphite); padding-bottom: 26px; border-bottom: 2px solid var(--rule); }
+.source-line strong { color: var(--ink); font-weight: 600; }
+.ver { font-family: var(--mono); font-size: 19px; font-weight: 600; padding: 4px 12px; border-radius: 8px; transition: background 400ms ease, color 400ms ease; }
+.ver.old { background: var(--carmine-wash); color: var(--carmine); }
+.ver.new { background: var(--verdigris-wash); color: var(--verdigris); }
+.ver.retired { background: transparent; color: var(--graphite); text-decoration: line-through; }
+.consumers { list-style: none; padding: 0; margin: 10px 0 0; }
+.consumer { display: grid; grid-template-columns: 1fr 110px 96px; align-items: center; gap: 20px; padding: 22px 0; border-bottom: 1px solid var(--rule); }
+.consumer .who { font-size: 25px; font-weight: 600; }
+.consumer .how { font-size: 19px; color: var(--graphite); margin-top: 2px; }
+.grade { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-size: 34px; font-weight: 800; justify-self: end; border: 3px solid var(--rule); color: var(--graphite); transition: all 400ms ease; }
+.grade.A, .grade.B { border-color: var(--verdigris); background: var(--verdigris); color: var(--paper); }
+.grade.D { border-color: var(--ochre); background: var(--ochre-wash); color: var(--ochre); }
+.say { margin-top: auto; padding-top: 28px; font-size: 24px; line-height: 1.4; max-width: 44ch; }
+.say strong { font-weight: 800; }
+.hint { font-size: 18px; color: var(--graphite); margin-top: 14px; }
+
+/* Slide 7: grades */
+.grades { margin-top: 40px; display: grid; gap: 0; max-width: 1120px; }
+.grades div { display: grid; grid-template-columns: 96px 1fr; gap: 36px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.grades .grade { justify-self: start; width: 64px; height: 64px; font-size: 30px; }
+.grades .grade.C { border-color: var(--ochre); color: var(--ochre); }
+.grades p { font-size: 25px; line-height: 1.35; }
+
+/* Lists */
+.points { list-style: none; padding: 0; margin: 64px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 38px 84px; max-width: 1240px; }
+.points li { font-size: 25px; line-height: 1.4; padding-left: 38px; position: relative; }
+.points li::before { content: ""; position: absolute; left: 0; top: 0.42em; width: 16px; height: 16px; border-radius: 50%; border: 4px solid var(--verdigris); }
+.points strong { display: block; font-weight: 800; color: var(--ink); }
+.points span { color: var(--graphite); }
+.callout { margin-top: 56px; font-size: 25px; padding: 22px 30px; background: var(--paper); border-left: 6px solid var(--verdigris); border-radius: 0 12px 12px 0; max-width: 1240px; }
+
+/* Status */
+.status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 64px; margin-top: 72px; }
+.status h3 { font-size: 25px; padding-bottom: 16px; border-bottom: 5px solid; margin-bottom: 24px; }
+.status .ok h3 { border-color: var(--verdigris); }
+.status .wip h3 { border-color: var(--ochre); }
+.status .next h3 { border-color: var(--graphite); }
+.status ul { margin: 0; padding: 0 0 0 22px; display: grid; gap: 14px; }
+.status li { font-size: 21px; line-height: 1.4; color: var(--graphite); }
+
+/* Close */
+.links { display: grid; grid-template-columns: auto 1fr; gap: 18px 48px; margin-top: 72px; font-size: 25px; align-items: baseline; }
+.links dt { color: var(--graphite); }
+.links dd { margin: 0; font-weight: 600; }
+
+/* Controls */
+.controls { position: fixed; right: 24px; bottom: 20px; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--graphite); z-index: 2; }
+.controls button { font: inherit; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.controls button:hover { border-color: var(--graphite); }
+.controls button:disabled { opacity: 0.4; cursor: default; }
+.controls svg { width: 18px; height: 18px; }
+.counter { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; }
+.progress { position: fixed; left: 0; top: 0; height: 4px; background: var(--verdigris); transition: width 240ms ease; z-index: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+
+/* Small screens: the deck becomes one page. */
+@media (max-width: 820px), (max-height: 420px) {
+  .viewport { position: static; display: block; overflow: visible; }
+  .stage { width: auto; height: auto; transform: none !important; }
+  .slide { position: static; visibility: visible; opacity: 1; padding: 56px 16px; border-bottom: 1px solid var(--rule); min-height: 0; }
+  .display { font-size: 52px; } .title { font-size: 36px; } .lede { font-size: 20px; margin-top: 20px; }
+  .body, .points li, .grades p, .callout, .links { font-size: 18px; }
+  h3, .questions h3 { font-size: 22px; } .brand span { font-size: 30px; } .brand svg { width: 44px; height: 44px; }
+  .chain, .pair, .questions, .arch, .rotation, .points, .status { grid-template-columns: 1fr; gap: 28px; margin-top: 32px; }
+  .chain::before { display: none; } .link p { font-size: 18px; max-width: none; margin-top: 12px; }
+  .steps .t { font-size: 18px; } .panel { padding: 22px; } .consumer .who { font-size: 18px; }
+  .consumer { grid-template-columns: 1fr auto auto; } .grade { width: 52px; height: 52px; font-size: 24px; }
+  .say { font-size: 18px; } .links { grid-template-columns: 1fr; gap: 6px; } .links dd { margin-bottom: 14px; }
+  .controls, .progress { display: none; }
+}
+
+@media print {
+  @page { size: 1600px 900px; margin: 0; }
+  body { background: var(--mineral); }
+  .viewport { position: static; display: block; }
+  .stage { transform: none !important; height: auto; }
+  .slide { position: relative; visibility: visible; opacity: 1; height: 900px; break-after: page; }
+  .controls, .progress { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<main class="viewport">
+<div class="stage" id="stage">
+
+<section class="slide" aria-label="Rotaseer">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path class="ring" d="M23.66 9.57A10 10 0 1 1 12.58 6.60" fill="none" stroke-width="4"/><path class="ring-head" d="M11.28 3.03L17.70 6.15L13.88 10.17Z"/><circle class="core" cx="16" cy="16" r="4.5"/></svg>
+    <span>Rotaseer</span>
+  </div>
+  <h1 class="display" style="margin-top:96px">Rotate a secret. Prove every app has the new one.</h1>
+  <p class="lede">A secrets controller and dashboard for Kubernetes. It replaces External Secrets Operator.</p>
+</section>
+
+<section class="slide" aria-label="The problem">
+  <h2 class="title">Today, rotating a secret is a guess.</h2>
+  <div class="chain">
+    <div class="link"><div class="dot done" aria-label="Known">&#10003;</div><p>The new value is in AWS</p><p class="tool">You did this yourself</p></div>
+    <div class="link"><div class="dot" aria-label="Unknown">?</div><p>Did the sync run?</p><p class="tool">Controller logs</p></div>
+    <div class="link"><div class="dot" aria-label="Unknown">?</div><p>Did the Secret change?</p><p class="tool">kubectl</p></div>
+    <div class="link"><div class="dot" aria-label="Unknown">?</div><p>Did every pod restart?</p><p class="tool">Each team's own deploys</p></div>
+    <div class="link"><div class="dot" aria-label="Unknown">?</div><p>Can the old value go?</p><p class="tool">Nobody knows</p></div>
+  </div>
+  <p class="body push">Each step lives in a different tool. Nobody sees the whole chain, so nobody can say when a rotation is really finished.</p>
+</section>
+
+<section class="slide" aria-label="Why it matters">
+  <h2 class="title">So teams end up in one of two bad places.</h2>
+  <div class="pair">
+    <div class="outcome">
+      <h3>The old value never dies</h3>
+      <p class="body">Nobody can prove that no app still uses it, so it stays valid for months. A leaked credential stays useful long after the rotation.</p>
+    </div>
+    <div class="outcome">
+      <h3>An app breaks on retire</h3>
+      <p class="body">The old value is deleted while one pod still holds it. The outage shows up hours later, far from the change that caused it.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" aria-label="What Rotaseer does">
+  <h2 class="title">Rotaseer answers three questions for every credential.</h2>
+  <div class="questions">
+    <div><div class="mark-line"></div><h3>Can I rotate it now?</h3><p class="body">A verdict: safe, needs steps, or blocked, with the reason. For example, a SyncedSecret pinned to an old version.</p></div>
+    <div><div class="mark-line"></div><h3>What do I do, in what order?</h3><p class="body">An ordered plan with the exact commands, built from what is really in the cluster.</p></div>
+    <div><div class="mark-line"></div><h3>Did every app pick it up?</h3><p class="body">A grade from A to D for each workload, based on evidence the cluster can show.</p></div>
+  </div>
+</section>
+
+<section class="slide" aria-label="How it works">
+  <h2 class="title">Three parts, one job each.</h2>
+  <div class="arch">
+    <svg viewBox="0 0 760 520" role="img" aria-labelledby="arch-t">
+      <title id="arch-t">The controller reads values from the cloud provider and writes Kubernetes Secrets that workloads read. The server reads only Kubernetes objects and feeds the dashboard. The CLI writes new values to the provider.</title>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker>
+      </defs>
+      <rect class="box" x="10" y="20" width="220" height="96" rx="14"/>
+      <text x="32" y="60" font-size="22" font-weight="800">Cloud provider</text>
+      <text class="sub" x="32" y="88">AWS, Azure, Vault, GCP</text>
+
+      <rect class="box key" x="290" y="20" width="220" height="96" rx="14"/>
+      <text x="312" y="60" font-size="22" font-weight="800">Controller</text>
+      <text class="sub" x="312" y="88">The only value reader</text>
+
+      <rect class="box" x="560" y="20" width="190" height="96" rx="14"/>
+      <text x="582" y="60" font-size="22" font-weight="800">Secret</text>
+      <text class="sub" x="582" y="88">In each namespace</text>
+
+      <rect class="box" x="560" y="200" width="190" height="96" rx="14"/>
+      <text x="582" y="240" font-size="22" font-weight="800">Workloads</text>
+      <text class="sub" x="582" y="268">Pods that read it</text>
+
+      <rect class="box key" x="290" y="200" width="220" height="96" rx="14"/>
+      <text x="312" y="240" font-size="22" font-weight="800">Server</text>
+      <text class="sub" x="312" y="268">No access to Secrets</text>
+
+      <rect class="box" x="290" y="390" width="220" height="96" rx="14"/>
+      <text x="312" y="430" font-size="22" font-weight="800">Dashboard</text>
+      <text class="sub" x="312" y="458">Plan, grades, actions</text>
+
+      <rect class="box key" x="10" y="390" width="220" height="96" rx="14"/>
+      <text x="32" y="430" font-size="22" font-weight="800">CLI</text>
+      <text class="sub" x="32" y="458">rotaseer put</text>
+
+      <path class="edge value" d="M230 68H284" marker-end="url(#ah)"/>
+      <path class="edge value" d="M510 68H554" marker-end="url(#ah)"/>
+      <path class="edge" d="M655 116V194" marker-end="url(#ah)"/>
+      <path class="edge value" d="M120 390V122" marker-end="url(#ah)"/>
+      <text class="edge-label" x="132" y="260">new value</text>
+      <path class="edge meta" d="M554 248H516" marker-end="url(#ah)"/>
+      <text class="edge-label" x="520" y="330">reads objects,</text>
+      <text class="edge-label" x="520" y="350">never values</text>
+      <path class="edge" d="M400 296V384" marker-end="url(#ah)"/>
+    </svg>
+    <div class="parts">
+      <div><h3>Controller</h3><p>Syncs values from the provider into Kubernetes Secrets, records the version it synced, and restarts the apps that read them.</p></div>
+      <div><h3>Server and dashboard</h3><p>Reads only Kubernetes objects, never a value. Builds the plan and the grades, and lets you act on them.</p></div>
+      <div><h3>CLI</h3><p>Writes the new value from your machine with your own login. Also encrypts files for Git and converts ESO manifests.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="rotation" aria-label="One rotation, end to end">
+  <h2 class="title">One rotation, end to end.</h2>
+  <div class="rotation">
+    <ol class="steps" aria-label="Rotation steps">
+      <li><button type="button" data-step="0"><span class="n">1</span><span class="t">Check the plan</span></button></li>
+      <li><button type="button" data-step="1"><span class="n">2</span><span class="t">Write the new value<code>rotaseer put</code></span></button></li>
+      <li><button type="button" data-step="2"><span class="n">3</span><span class="t">Sync</span></button></li>
+      <li><button type="button" data-step="3"><span class="n">4</span><span class="t">Restart what is left</span></button></li>
+      <li><button type="button" data-step="4"><span class="n">5</span><span class="t">Retire the old value</span></button></li>
+    </ol>
+    <div class="panel" aria-live="polite">
+      <div class="source-line">
+        <span><strong>prod/orders-db</strong> in AWS Secrets Manager</span>
+        <span class="ver old" id="v-old">v41</span>
+        <span class="ver new" id="v-new" hidden>v42</span>
+      </div>
+      <ul class="consumers">
+        <li class="consumer">
+          <div><div class="who">checkout-api</div><div class="how">Restarts by itself after a sync</div></div>
+          <span class="ver old" data-ver="checkout">v41</span>
+          <span class="grade" data-grade="checkout" aria-label="No grade yet">&ndash;</span>
+        </li>
+        <li class="consumer">
+          <div><div class="who">invoice-worker</div><div class="how">Restarts by hand</div></div>
+          <span class="ver old" data-ver="invoice">v41</span>
+          <span class="grade" data-grade="invoice" aria-label="No grade yet">&ndash;</span>
+        </li>
+      </ul>
+      <p class="say" id="say"></p>
+      <p class="hint">Press the right arrow, or pick a step.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" aria-label="Grades">
+  <h2 class="title">Grades come from evidence, not from hope.</h2>
+  <div class="grades">
+    <div><span class="grade A">A</span><p>The app restarted on the new value, and its own health check answered afterwards.</p></div>
+    <div><span class="grade B">B</span><p>Every ready pod started after the sync, and the rollout finished.</p></div>
+    <div><span class="grade C">C</span><p>The file in the pod has the new value, but nothing proves the app reloaded it.</p></div>
+    <div><span class="grade D">D</span><p>Still waiting for the sync or the restart, or a check failed.</p></div>
+  </div>
+  <p class="body push">Rotaseer recommends retiring the old value only when every app is at B or better, and a 24 hour soak has passed.</p>
+</section>
+
+<section class="slide" aria-label="Acting from the dashboard">
+  <h2 class="title">Change the cluster from the dashboard, without surprises.</h2>
+  <ul class="points">
+    <li><strong>It acts as you</strong><span>You sign in with SSO. Your own Kubernetes access decides what you may change.</span></li>
+    <li><strong>It shows before it does</strong><span>Every change is a dry run first, with the exact diff. Nothing applies until you confirm.</span></li>
+    <li><strong>It never overwrites a change it did not show you</strong><span>If anyone changed the object after your check, the change is refused.</span></li>
+    <li><strong>It leaves Git in charge</strong><span>Objects managed by Argo CD, Flux or Helm are shown, not changed.</span></li>
+  </ul>
+  <p class="callout">Every change is recorded with your name. New secret values are written only from the CLI, never through the dashboard.</p>
+</section>
+
+<section class="slide" aria-label="Security">
+  <h2 class="title">Built so the dashboard cannot leak a secret.</h2>
+  <ul class="points">
+    <li><strong>One reader of values</strong><span>Only the controller reads values, and it writes only the Secrets it owns.</span></li>
+    <li><strong>A server with no access to Secrets</strong><span>The API and dashboard cannot read a value, even if they wanted to.</span></li>
+    <li><strong>No values anywhere else</strong><span>No value or hash of a value goes into status, events, logs or the API.</span></li>
+    <li><strong>Permissions checked on every change</strong><span>CI fails the Helm chart on any permission outside a short allow list.</span></li>
+  </ul>
+</section>
+
+<section class="slide" aria-label="Moving from ESO">
+  <h2 class="title">Move from External Secrets Operator one namespace at a time.</h2>
+  <ul class="points">
+    <li><strong>Run both side by side</strong><span>Rotaseer shows your ESO objects next to its own, with the same plan and grades.</span></li>
+    <li><strong>Convert the manifests</strong><span><code>rotaseer convert eso</code> turns stores and ExternalSecrets into Rotaseer manifests.</span></li>
+    <li><strong>The same providers</strong><span>AWS Secrets Manager, Azure Key Vault, HashiCorp Vault KV v2 and Google Secret Manager.</span></li>
+    <li><strong>Secrets in Git, when you need them</strong><span>The CLI encrypts the values of YAML, JSON and dotenv files with age keys, like sops.</span></li>
+  </ul>
+</section>
+
+<section class="slide" aria-label="Where it stands">
+  <h2 class="title">Where it stands.</h2>
+  <div class="status">
+    <div class="ok"><h3>Works and tested</h3><ul>
+      <li>Controller, chart and RBAC checks</li>
+      <li>End to end on kind with Vault: sync, rollout, grades, put, ESO import</li>
+      <li>Dashboard actions on a real cluster with SSO</li>
+    </ul></div>
+    <div class="wip"><h3>Not proven yet</h3><ul>
+      <li>AWS, Azure and GCP providers, tested only against fakes</li>
+      <li>Rotation history is kept in memory and lost on restart</li>
+    </ul></div>
+    <div class="next"><h3>Next</h3><ul>
+      <li>First trial against real AWS Secrets Manager</li>
+      <li>First tagged release, v0.3.0</li>
+      <li>One team moves one namespace off ESO</li>
+    </ul></div>
+  </div>
+</section>
+
+<section class="slide" aria-label="See it">
+  <h2 class="display" style="font-size:96px">See a rotation in the demo.</h2>
+  <dl class="links">
+    <dt>Demo</dt><dd><a href="https://riseagain-digital.github.io/rotaseer-demo/">riseagain-digital.github.io/rotaseer-demo</a></dd>
+    <dt>Controller</dt><dd>github.com/Rotaseer/Controller</dd>
+    <dt>Dashboard</dt><dd>github.com/Rotaseer/UI</dd>
+    <dt>CLI</dt><dd>github.com/Rotaseer/CLI-v2</dd>
+  </dl>
+  <div class="brand push">
+    <svg viewBox="0 0 32 32" aria-hidden="true" style="width:52px;height:52px"><path class="ring" d="M23.66 9.57A10 10 0 1 1 12.58 6.60" fill="none" stroke-width="4"/><path class="ring-head" d="M11.28 3.03L17.70 6.15L13.88 10.17Z"/><circle class="core" cx="16" cy="16" r="4.5"/></svg>
+    <span style="font-size:31px">Rotaseer</span>
+  </div>
+</section>
+
+</div>
+</main>
+
+<nav class="controls" aria-label="Slides">
+  <button type="button" id="prev" aria-label="Previous slide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4L6.5 10L12.5 16" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></button>
+  <span class="counter" id="counter" aria-live="polite"></span>
+  <button type="button" id="next" aria-label="Next slide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4L13.5 10L7.5 16" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></button>
+</nav>
+
+<script>
+(() => {
+  const slides = [...document.querySelectorAll(".slide")];
+  const stage = document.getElementById("stage");
+  const counter = document.getElementById("counter");
+  const progress = document.querySelector(".progress");
+  const prev = document.getElementById("prev");
+  const next = document.getElementById("next");
+  const rotationIndex = slides.findIndex((s) => s.id === "rotation");
+  let current = 0;
+
+  function fit() {
+    const scale = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
+    stage.style.transform = `scale(${scale})`;
+  }
+
+  function show(i) {
+    current = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, n) => {
+      s.classList.toggle("is-current", n === current);
+      s.toggleAttribute("inert", n !== current);
+    });
+    counter.textContent = `${current + 1} / ${slides.length}`;
+    progress.style.width = `${((current + 1) / slides.length) * 100}%`;
+    prev.disabled = current === 0;
+    next.disabled = current === slides.length - 1;
+    if (location.hash !== `#${current + 1}`) history.replaceState(null, "", `#${current + 1}`);
+  }
+
+  // The rotation: what the dashboard shows after each step.
+  const states = [
+    { source: "old", checkout: ["old", "", "No grade yet"], invoice: ["old", "", "No grade yet"],
+      say: "<strong>Needs steps.</strong> checkout-api restarts by itself. invoice-worker will need a restart by hand." },
+    { source: "both", checkout: ["old", "D", "Grade D"], invoice: ["old", "D", "Grade D"],
+      say: "<strong>v42 is in AWS.</strong> Both apps still run v41 and wait for the sync." },
+    { source: "both", checkout: ["new", "A", "Grade A"], invoice: ["old", "D", "Grade D"],
+      say: "<strong>The Secret now holds v42.</strong> checkout-api restarted and its health check passed. invoice-worker still runs v41." },
+    { source: "both", checkout: ["new", "A", "Grade A"], invoice: ["new", "B", "Grade B"],
+      say: "<strong>Every app runs v42.</strong> invoice-worker restarted from the dashboard, as you, after a dry run." },
+    { source: "retired", checkout: ["new", "A", "Grade A"], invoice: ["new", "B", "Grade B"],
+      say: "<strong>Safe to retire v41.</strong> Every app is at B or better, and the soak time has passed." },
+  ];
+  let step = 0;
+  const stepButtons = [...document.querySelectorAll("[data-step]")];
+  const vOld = document.getElementById("v-old");
+  const vNew = document.getElementById("v-new");
+
+  function setConsumer(name, [ver, grade, label]) {
+    const v = document.querySelector(`[data-ver="${name}"]`);
+    v.className = `ver ${ver}`;
+    v.textContent = ver === "new" ? "v42" : "v41";
+    const g = document.querySelector(`[data-grade="${name}"]`);
+    g.className = `grade ${grade}`;
+    g.textContent = grade || "–";
+    g.setAttribute("aria-label", label);
+  }
+
+  function setStep(i) {
+    step = Math.max(0, Math.min(states.length - 1, i));
+    const s = states[step];
+    vNew.hidden = s.source === "old";
+    vOld.className = s.source === "retired" ? "ver retired" : "ver old";
+    setConsumer("checkout", s.checkout);
+    setConsumer("invoice", s.invoice);
+    document.getElementById("say").innerHTML = s.say;
+    stepButtons.forEach((b, n) => {
+      if (n === step) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+      b.classList.toggle("past", n < step);
+    });
+  }
+  stepButtons.forEach((b) => b.addEventListener("click", () => setStep(Number(b.dataset.step))));
+
+  function forward() {
+    if (current === rotationIndex && step < states.length - 1) return setStep(step + 1);
+    show(current + 1);
+  }
+  function back() {
+    if (current === rotationIndex && step > 0) return setStep(step - 1);
+    show(current - 1);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("button") && (e.key === " " || e.key === "Enter")) return;
+    if (["ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); forward(); }
+    else if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); back(); }
+    else if (e.key === "Home") show(0);
+    else if (e.key === "End") show(slides.length - 1);
+  });
+  prev.addEventListener("click", back);
+  next.addEventListener("click", forward);
+  window.addEventListener("resize", fit);
+
+  fit();
+  setStep(0);
+  const fromHash = parseInt(location.hash.slice(1), 10);
+  show(Number.isFinite(fromHash) ? fromHash - 1 : 0);
+})();
+</script>
+</body>
+</html>
