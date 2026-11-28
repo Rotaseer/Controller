@@ -18,7 +18,7 @@
 Rotaseer is one product that replaces External Secrets Operator (ESO). It has three parts, all in one binary and one image:
 
 - **A sync controller.** `rotaseer controller` reads secrets from AWS Secrets Manager, Azure Key Vault, HashiCorp Vault KV v2 and Google Secret Manager, and writes them into Kubernetes Secrets. A fake provider exists for demos and tests. It records the exact provider version it synced, and with rollout Auto it restarts the workloads that read the Secret.
-- **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values.
+- **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values. With dashboard actions on, signed in people can also sync and restart from it, as themselves, with a dry run and a confirm before each change. See [docs/threat-model.md](docs/threat-model.md#dashboard-actions).
 - **A CLI.** `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
 
 What it keeps from the first version: the rotation plan with ordered commands, the verifier with grades A to D, the map from credential to Secret to workload, and the read-only view of ESO objects, now used as an import view.
@@ -184,7 +184,7 @@ rotaseer decrypt -i key.txt orders.enc.yaml
 rotaseer edit -i key.txt orders.enc.yaml
 ```
 
-Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The CLI lives in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), with the file format and every command in its `docs/cli.md`.
+Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The CLI lives in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2), with the file format and every command in its `docs/cli.md`.
 
 ## Migrate from ESO
 
@@ -294,13 +294,13 @@ To rebuild the demo data after changing the plan rules, the verifier, the CLI or
 make fixture   # writes ../UI/src/demo/fixture.json
 ```
 
-The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. It expects clones of Rotaseer/UI and Rotaseer/CLI next to this repo, or `UI_DIR` and `CLI_DIR`. `make image` builds the image with the UI from `../UI`. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. It expects clones of Rotaseer/UI and Rotaseer/CLI-v2 next to this repo, or `UI_DIR` and `CLI_DIR`. `make image` builds the image with the UI from `../UI`. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repos
 
 - [Rotaseer/Controller](https://github.com/Rotaseer/Controller): this repo. The controller, the server, the CRDs, the chart and the shared Go packages in `api/v1alpha1` and `pkg/` (providers, encrypted file format, ESO converter).
 - [Rotaseer/UI](https://github.com/Rotaseer/UI): the dashboard and the public demo. The image built here bundles it.
-- [Rotaseer/CLI](https://github.com/Rotaseer/CLI): the `rotaseer` CLI. It imports `api/v1alpha1` and `pkg/` from this repo.
+- [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2): the `rotaseer` CLI. It imports `api/v1alpha1` and `pkg/` from this repo.
 
 CI checks out the other two repos with the `ROTASEER_REPOS_TOKEN` secret, a token that can read the Rotaseer org.
 

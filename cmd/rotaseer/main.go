@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Rotaseer/Controller/internal/actions"
 	"github.com/Rotaseer/Controller/internal/api"
+	"github.com/Rotaseer/Controller/internal/auth"
 	"github.com/Rotaseer/Controller/internal/config"
 	"github.com/Rotaseer/Controller/internal/controller"
 	"github.com/Rotaseer/Controller/internal/discovery"
@@ -58,7 +62,7 @@ Commands:
   controller  Sync SecretSources into Kubernetes Secrets
   server      Serve the API and the dashboard
 
-The rotaseer CLI is in https://github.com/Rotaseer/CLI.
+The rotaseer CLI is in https://github.com/Rotaseer/CLI-v2.
 `
 
 func runController(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -108,7 +112,47 @@ func parseServerArgs(args []string, stdout, stderr io.Writer) (config.Config, in
 	return cfg, 0, true
 }
 
-// serve runs the read-only collector and HTTP API. It has no access to Secrets.
+// setupActions builds the OIDC sign in and the runner that acts as each person.
+func setupActions(ctx context.Context, cfg config.Config, clients discovery.Clients, logger *slog.Logger) (*auth.Authenticator, *actions.Runner, error) {
+	key, err := os.ReadFile(cfg.OIDC.SessionKeyFile)
+	if err != nil {
+		return nil, nil, errors.New("could not read the session key file")
+	}
+	key = bytes.TrimSpace(key)
+	if decoded, decodeErr := base64.StdEncoding.DecodeString(string(key)); decodeErr == nil && len(decoded) == 32 {
+		key = decoded
+	}
+	var secret []byte
+	if cfg.OIDC.ClientSecretFile != "" {
+		if secret, err = os.ReadFile(cfg.OIDC.ClientSecretFile); err != nil {
+			return nil, nil, errors.New("could not read the OIDC client secret file")
+		}
+	}
+	sessions, err := auth.New(ctx, auth.Config{
+		Issuer:        cfg.OIDC.Issuer,
+		ClientID:      cfg.OIDC.ClientID,
+		ClientSecret:  string(bytes.TrimSpace(secret)),
+		RedirectURL:   cfg.OIDC.RedirectURL,
+		UsernameClaim: cfg.OIDC.UsernameClaim,
+		GroupsClaim:   cfg.OIDC.GroupsClaim,
+		Prefix:        cfg.OIDC.Prefix,
+		AllowedGroups: cfg.OIDC.AllowedGroups,
+		SessionKey:    key,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	base, err := discovery.RestConfig(cfg.Kubeconfig, cfg.Context)
+	if err != nil {
+		return nil, nil, errors.New("could not load the Kubernetes config for actions")
+	}
+	base.Timeout = 10 * time.Second
+	base.UserAgent = "rotaseer-dashboard"
+	return sessions, actions.NewRunner(base, clients.Kubernetes, cfg.Namespaces, logger), nil
+}
+
+// serve runs the collector and the HTTP API. It has no access to Secrets. With
+// --actions it also changes objects, always as the signed in person.
 func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	clients, err := discovery.NewClients(cfg.Kubeconfig, cfg.Context)
 	if err != nil {
@@ -148,9 +192,20 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	go refresh()
 	go runRefreshLoop(ctx, cfg.RefreshInterval, refresh)
 
+	apiServer := api.NewServer(store, cfg.WebRoot)
+	if cfg.Actions {
+		sessions, runner, err := setupActions(ctx, cfg, clients, logger)
+		if err != nil {
+			logger.Error("could not turn on dashboard actions", "error", err.Error())
+			return err
+		}
+		apiServer.WithActions(sessions, runner)
+		logger.Info("dashboard actions are on", "issuer", cfg.OIDC.Issuer)
+	}
+
 	server := &http.Server{
 		Addr:              cfg.ListenAddress,
-		Handler:           api.NewServer(store, cfg.WebRoot).Handler(),
+		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

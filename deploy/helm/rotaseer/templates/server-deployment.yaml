@@ -44,6 +44,20 @@ spec:
             - --namespaces={{ join "," .Values.namespaces }}
             - --refresh-interval={{ .Values.server.refreshInterval }}
             - --log-level={{ .Values.logLevel }}
+            {{- with .Values.server.actions }}
+            {{- if .enabled }}
+            - --actions
+            - --oidc-issuer={{ required "server.actions.oidc.issuer is required" .oidc.issuer }}
+            - --oidc-client-id={{ required "server.actions.oidc.clientID is required" .oidc.clientID }}
+            - --oidc-redirect-url={{ required "server.actions.oidc.redirectURL is required" .oidc.redirectURL }}
+            - --oidc-username-claim={{ .oidc.usernameClaim }}
+            - --oidc-groups-claim={{ .oidc.groupsClaim }}
+            - --oidc-prefix={{ .oidc.prefix }}
+            - --oidc-allowed-groups={{ join "," .impersonate.groups }}
+            - --oidc-client-secret-file=/etc/rotaseer/dashboard/client-secret
+            - --session-key-file=/etc/rotaseer/dashboard/session-key
+            {{- end }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -70,6 +84,19 @@ spec:
               drop: ["ALL"]
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
+          {{- if .Values.server.actions.enabled }}
+          volumeMounts:
+            - name: dashboard
+              mountPath: /etc/rotaseer/dashboard
+              readOnly: true
+          {{- end }}
+      {{- if .Values.server.actions.enabled }}
+      volumes:
+        - name: dashboard
+          secret:
+            secretName: {{ required "server.actions.existingSecret is required" .Values.server.actions.existingSecret }}
+            defaultMode: 0400
+      {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

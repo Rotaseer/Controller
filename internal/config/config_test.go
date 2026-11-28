@@ -58,3 +58,17 @@ func TestHelpIsNotAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestActionsNeedOIDC(t *testing.T) {
+	if cfg, err := Parse(nil); err != nil || cfg.Actions {
+		t.Fatalf("actions must be off by default: %v %v", cfg.Actions, err)
+	}
+	if _, err := Parse([]string{"--actions"}); err == nil || !strings.Contains(err.Error(), "--oidc-issuer") {
+		t.Fatalf("--actions without OIDC must fail, got %v", err)
+	}
+	cfg, err := Parse([]string{"--actions", "--oidc-issuer=https://dex.example.com", "--oidc-client-id=rotaseer",
+		"--oidc-redirect-url=https://rotaseer.example.com/auth/callback", "--session-key-file=/etc/rotaseer/session-key"})
+	if err != nil || !cfg.Actions || cfg.OIDC.UsernameClaim != "email" || cfg.OIDC.GroupsClaim != "groups" {
+		t.Fatalf("cfg = %+v, err = %v", cfg.OIDC, err)
+	}
+}

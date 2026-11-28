@@ -9,12 +9,12 @@
 #   E2E_K3D_ARGS    extra arguments for k3d cluster create
 #   E2E_KEEP        1 to keep the cluster after the run
 #   UI_DIR          clone of Rotaseer/UI, ../UI by default
-#   CLI_DIR         clone of Rotaseer/CLI, ../CLI by default
+#   CLI_DIR         clone of Rotaseer/CLI-v2, ../CLI-v2 by default
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UI_DIR="${UI_DIR:-$ROOT/../UI}"
-CLI_DIR="${CLI_DIR:-$ROOT/../CLI}"
+CLI_DIR="${CLI_DIR:-$ROOT/../CLI-v2}"
 RUNTIME="${E2E_RUNTIME:-kind}"
 CLUSTER="${E2E_CLUSTER:-rotaseer-e2e}"
 IMAGE_REPO="rotaseer"

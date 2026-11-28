@@ -14,6 +14,13 @@
 # - watch only on core events and rotaseer.io resources.
 # - When the server is enabled, a namespace Role must grant list and watch on core events.
 #
+# Server actions (only with server.actions.enabled): the dashboard changes
+# objects as the signed in person, so the server itself gets no write verbs.
+# - Only impersonate on core users and groups, in a ClusterRole. Groups always
+#   with resourceNames, and never a system: group. Never serviceaccounts.
+# - create on core events in a namespace Role, for the audit Event.
+# - Bound only to the server ServiceAccount.
+#
 # Controller: only the verbs in the allow list below.
 # - secrets: get, create, update, patch, and only in a namespaced Role. Never
 #   list or watch: RBAC cannot scope them to the managed-by label, so the
@@ -54,8 +61,8 @@ problems="$(yq ea -o=json '[.]' "$rendered" | jq -r '
       | group_by(.key) | map({key: .[0].key, value: map(.value)}) | from_entries) as $accounts
   | (if ($roles | length) == 0 then "No Role or ClusterRole found in the rendered chart." else empty end),
     ($roles[] | (.kind + "/" + .metadata.name) as $role | .kind as $kind | component as $component |
-      (if ($component != "server" and $component != "controller")
-        then "\($role) has no app.kubernetes.io/component label of server or controller." else empty end),
+      (if ($component != "server" and $component != "controller" and $component != "server-actions")
+        then "\($role) has no app.kubernetes.io/component label of server, server-actions or controller." else empty end),
       ((.rules // [])[] |
         (.apiGroups // []) as $groups | (.resources // []) as $resources | (.verbs // []) as $verbs |
         (if (($groups + $resources + $verbs) | index("*")) then "\($role) uses a wildcard." else empty end),
@@ -67,6 +74,17 @@ problems="$(yq ea -o=json '[.]' "$rendered" | jq -r '
           (if ($verbs | index("watch")) and (($groups == [""] and $resources == ["events"]) or $groups == ["rotaseer.io"] | not)
             then "\($role) grants watch on \($resources | join(",")). The server may watch only core events and rotaseer.io resources."
             else empty end)
+        elif $component == "server-actions" then
+          (if $kind == "ClusterRole" then
+            (if ($groups == [""] and ($resources == ["users"] or $resources == ["groups"]) and $verbs == ["impersonate"]) | not
+              then "\($role) may only grant impersonate on core users or groups." else empty end),
+            (if $resources == ["groups"] and ((.resourceNames // []) | length) == 0
+              then "\($role) grants impersonate on every group. List the groups in resourceNames." else empty end),
+            ((.resourceNames // [])[] | select(ascii_downcase | startswith("system:")) | "\($role) may impersonate the reserved name \(.).")
+          else
+            (if ($groups == [""] and $resources == ["events"] and $verbs == ["create"]) | not
+              then "\($role) is a server-actions Role and may only create core events." else empty end)
+          end)
         elif $component == "controller" then
           (if ($resources | index("secrets")) and ($verbs | index("list")) then "\($role) grants list on Secrets. The controller reads Secrets by name only." else empty end),
           (if ($resources | index("secrets")) and ($verbs | index("watch")) then "\($role) grants watch on Secrets. RBAC cannot scope watch to the managed-by label, so it is not allowed." else empty end),
@@ -87,10 +105,11 @@ problems="$(yq ea -o=json '[.]' "$rendered" | jq -r '
       if ($defined | index($ref) | not) then "\($binding) binds \($ref), which the chart does not define."
       else
         ($roleComponent[$ref]) as $c |
+        (if $c == "server-actions" then "server" else $c end) as $owner |
         (.subjects // [])[] |
         . as $subject |
-        select($subject.kind != "ServiceAccount" or ((($accounts[$c] // []) | index($subject.name)) | not)) |
-        "\($binding) gives the \($c) role \($ref) to \(.kind)/\(.name), which is not the \($c) ServiceAccount."
+        select($subject.kind != "ServiceAccount" or ((($accounts[$owner] // []) | index($subject.name)) | not)) |
+        "\($binding) gives the \($c) role \($ref) to \(.kind)/\(.name), which is not the \($owner) ServiceAccount."
       end)
 ')"
 
@@ -98,4 +117,4 @@ if [[ -n "$problems" ]]; then
   echo "$problems" >&2
   exit 1
 fi
-echo "Chart RBAC passed: the server is read only and Secret free, and the controller has only the verbs it needs."
+echo "Chart RBAC passed: the server is read only and Secret free, dashboard actions only impersonate listed groups, and the controller has only the verbs it needs."

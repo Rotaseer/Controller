@@ -23,8 +23,10 @@ type SnapshotReader interface {
 }
 
 type Server struct {
-	reader  SnapshotReader
-	webRoot string
+	reader   SnapshotReader
+	webRoot  string
+	sessions Sessions
+	runner   ActionRunner
 }
 
 func NewServer(reader SnapshotReader, webRoots ...string) *Server {
@@ -51,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/sources", s.sources)
 	mux.HandleFunc("GET /api/v1/secrets", s.secrets)
 	mux.HandleFunc("GET /api/v1/settings", s.settings)
+	s.registerActions(mux)
 	mux.HandleFunc("/api/v1/", s.fallback)
 	mux.HandleFunc("/api", s.fallback)
 	if s.webRoot != "" {

@@ -10,7 +10,9 @@ The first version of Rotaseer never read a secret value and had no write access.
 - It holds cloud credentials, or can mint ServiceAccount tokens that are exchanged for them.
 - With rollout Auto it can restart workloads.
 
-The read-only promise now applies to the server only. A team that adopts Rotaseer gives it the same trust it gives ESO today. The rest of this document says where that trust sits and how it is limited.
+- With dashboard actions on (`server.actions.enabled`, off by default), the server can change objects too, always as the signed in person. See [Dashboard actions](#dashboard-actions).
+
+The read-only promise now applies to the server only, and only while dashboard actions are off. A team that adopts Rotaseer gives it the same trust it gives ESO today. The rest of this document says where that trust sits and how it is limited.
 
 ## Security goals
 
@@ -118,9 +120,21 @@ The check fails the build on:
 | False confidence in a rotation | Exact versions per SyncedSecret, grades A to D, retire only as a recommendation | Readers outside the listed namespaces are not seen |
 | Stale data looks healthy | Collection times, degraded state, last success time | An old snapshot cannot show the current cluster |
 
+## Dashboard actions
+
+Off by default. With them on, a person signs in with OIDC and can sync a SyncedSecret or restart a Deployment, StatefulSet or DaemonSet from the dashboard.
+
+- **The person's RBAC decides, not Rotaseer's.** The server calls the Kubernetes API with `Impersonate-User` and `Impersonate-Group` set to the person. The server ServiceAccount itself gets no write verb on any workload or Rotaseer resource.
+- **What the server may impersonate is bounded.** Users: any, or the list in `server.actions.impersonate.users`. Groups: only the names in `server.actions.impersonate.groups`, through RBAC `resourceNames`. The chart refuses `system:` groups, never grants impersonation of service accounts, and `scripts/check-chart-rbac.sh` fails on either. The server also drops any group that is not on the list and refuses `system:` users and groups from the ID token, so nobody signs in as `system:masters`.
+- **Nothing changes without a check and a confirm.** Every action is first sent as a server-side dry run (`dryRun=All`) as the person. The dashboard shows what would change and whether their access allows it, and applies only after they confirm. A refused dry run offers no confirm.
+- **Every change is recorded.** One JSON audit line per request, dry run or not, with user, groups, action, target and outcome. One Kubernetes Event on the object per applied change, written by the server ServiceAccount (it may only create events in the listed namespaces). The Kubernetes audit log also shows the impersonation.
+- **Sessions.** Authorization code flow with PKCE, state and nonce. The session is an AES-256-GCM sealed, HttpOnly, SameSite Strict cookie that expires after 8 hours. Every change needs the `X-Rotaseer-Csrf` header from the session. The client secret and session key are read from a mounted Secret, never from flags or env.
+
+What a compromised server could still do with actions on: act as any user it may impersonate, inside that user's RBAC. Without a users list, that includes built-in users such as `system:kube-controller-manager`, which have wide access. Set `server.actions.oidc.prefix` and `server.actions.impersonate.users`, or keep actions off where that is not acceptable. Values still never pass through the server: `rotaseer put` stays in the CLI.
+
 ## CLI and the encrypted file format
 
-The format is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#file-format).
+The format is in [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md#file-format).
 
 | Threat | Controls | Residual risk |
 |---|---|---|

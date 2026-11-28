@@ -10,7 +10,7 @@ Rotaseer is one binary, `rotaseer`, built into one image. It replaces External S
 | Server (API and dashboard) | `rotaseer server` | Second Deployment, same image, its own ServiceAccount | No | Nothing |
 | CLI | `rotaseer keygen`, `encrypt`, `decrypt`, `edit`, `convert`, `get-versions`, `put` | Your laptop or CI | `decrypt` and `edit` read local files. `put` writes to a provider. `get-versions` reads metadata only | Local files, and remote versions with `put` |
 
-`cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), described in its [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md).
+`cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2), described in its [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md).
 
 ```mermaid
 flowchart LR
@@ -261,7 +261,20 @@ ESO objects stay visible while a cluster moves over. The server lists them read-
 - For an ExternalSecret owned by a ClusterExternalSecret, the force sync and refresh fixes patch the parent once, because the parent removes annotations set on its children.
 - Each ESO credential gets a note with the migration command: `kubectl get externalsecret <n> -n <ns> -o yaml | rotaseer convert eso -`.
 
-`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#convert-eso).
+`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md#convert-eso).
+
+## Dashboard actions
+
+With `--actions` (chart value `server.actions.enabled`) the server adds:
+
+| Route | What it does |
+|---|---|
+| `GET /auth/login`, `GET /auth/callback` | OIDC authorization code flow with PKCE |
+| `POST /auth/logout` | Clears the session. Needs the CSRF header |
+| `GET /api/v1/me` | Whether actions are on, and the signed in user, groups and CSRF token |
+| `POST /api/v1/actions` | `{"action": "sync" or "restart", "kind", "namespace", "name", "dryRun"}` |
+
+`sync` sets `rotaseer.io/force-sync` on a SyncedSecret. `restart` sets `kubectl.kubernetes.io/restartedAt` on the pod template of a Deployment, StatefulSet or DaemonSet, like `kubectl rollout restart`. Both are merge patches sent as the person, with field manager `rotaseer-dashboard`, and only in the watched namespaces. The outcome is `allowed` (dry run passed), `applied`, `forbidden`, `not_found`, `invalid` or `failed`. Without `--actions`, `/api/v1/me` answers `{"actions": false}` and the other routes do not exist.
 
 ## Read-only API
 

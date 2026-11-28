@@ -69,6 +69,31 @@ controller:
 server:
   enabled: true
   replicaCount: 1
+  # Dashboard actions: signed in people sync SyncedSecrets and restart workloads
+  # from the dashboard. Each change runs as that person through impersonation,
+  # so their own RBAC decides. Off by default; the server is read only then.
+  actions:
+    enabled: false
+    oidc:
+      issuer: ""
+      clientID: ""
+      # Public URL of /auth/callback, registered with the issuer.
+      redirectURL: ""
+      usernameClaim: email
+      groupsClaim: groups
+      # Put in front of the user and groups, like the API server --oidc-username-prefix.
+      prefix: ""
+    # Secret with the keys client-secret and session-key (32 random bytes, base64 is fine).
+    # Create it with: kubectl create secret generic rotaseer-dashboard \
+    #   --from-literal=client-secret=... --from-literal=session-key="$(openssl rand -base64 32)"
+    existingSecret: ""
+    impersonate:
+      # Users the server may act as. Empty means any user; set a prefix so they
+      # cannot match built-in users.
+      users: []
+      # Groups the server may act as, after the prefix. Other groups are dropped.
+      # Never list system: groups.
+      groups: []
   # How often the server lists ESO, Rotaseer and workload objects.
   refreshInterval: 30s
   serviceAccount:

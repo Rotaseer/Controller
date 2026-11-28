@@ -4,6 +4,12 @@ Date: 2026-11-02. This document is built from the research dossier (competitors,
 
 ---
 
+## Update 2026-11-28: the dashboard can change the cluster
+
+Signed in people can sync a SyncedSecret and restart workloads from the dashboard, as themselves, like the Sync and Restart buttons in ArgoCD. It is off by default. Login is OIDC; every change runs through Kubernetes impersonation, is checked with a server-side dry run, needs a confirm, and leaves an audit line and an Event. The design and its limits are in [threat-model.md](threat-model.md#dashboard-actions).
+
+Next, in this order: create and edit SecretSources and SyncedSecrets with a server-side apply diff; run the rotation steps (plan, sync, restart, retire) from the dashboard. Two things stay out on purpose: the new value in a rotation is still written with `rotaseer put` from the CLI, so values never pass through the server; and installing or upgrading Rotaseer itself is left to Helm or ArgoCD.
+
 ## Update 2026-11-02 (later): direction changed
 
 The owner chose to build Rotaseer as a full replacement for External Secrets Operator, with its own sync controller, a dashboard and a CLI that encrypts files locally. This goes against the research recommendation, which was a narrow, read-only tool next to ESO and a paid audit. The rotation plan, the verifier with grades A to D, the resource map, the brand and the demo approach stay. The current design is in [architecture.md](architecture.md) and [threat-model.md](threat-model.md).

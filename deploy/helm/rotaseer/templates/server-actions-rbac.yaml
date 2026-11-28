@@ -1,0 +1,78 @@
+{{- if and .Values.server.enabled .Values.server.actions.enabled }}
+{{- $component := dict "root" . "component" "server-actions" }}
+{{- $name := printf "%s-actions" (include "rotaseer.serverName" .) }}
+{{- $impersonate := .Values.server.actions.impersonate }}
+{{- range $group := $impersonate.groups }}
+{{- if hasPrefix "system:" (lower $group) }}
+{{- fail "server.actions.impersonate.groups must not list system: groups" }}
+{{- end }}
+{{- end }}
+# Dashboard actions run as the signed in person. The server may impersonate
+# only the listed groups, never service accounts, and records one Event per change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+    {{- with $impersonate.users }}
+    resourceNames:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- with $impersonate.groups }}
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rotaseer.serverServiceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+{{- range $namespace := .Values.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "rotaseer.componentLabels" $component | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rotaseer.serverServiceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+{{- end }}
+{{- end }}
