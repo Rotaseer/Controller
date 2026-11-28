@@ -40,6 +40,27 @@ The same steps run on k3d. With little disk in Docker Desktop, raise the evictio
 
 The script uses its own kubeconfig file, so your current context stays as it is. `E2E_SKIP_BUILD=1` uses an existing `rotaseer:e2e` image, and `E2E_KEEP=1` keeps the cluster after the run.
 
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+- **verify:** `go test`, `go vet`, `gofmt`, `helm lint`, the chart RBAC check with dashboard actions off and on, and a Docker build with the UI bundled.
+- **kind-e2e:** `scripts/kind-integration.sh` on a kind cluster, with the UI and the CLI checked out next to this repo.
+
+`.github/workflows/release.yml` runs on a `v*` tag. It publishes the multi-arch image to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts`.
+
+## CI secrets
+
+All three Rotaseer repos are private, so CI needs one secret to read the other two.
+
+| Secret | In repos | What it is |
+| --- | --- | --- |
+| `ROTASEER_REPOS_TOKEN` | Controller (Actions), CLI-v2 (Actions and Dependabot) | A fine-grained personal access token. Resource owner: Rotaseer. Repositories: Controller, UI and CLI-v2 only. Permission: Contents read only. Nothing else |
+
+Never use a classic token here: it reaches every repo of its owner. Read only deploy keys would be better, but the Rotaseer org has them turned off; an org owner can turn them on in the org settings, under Repository, Deploy keys.
+
+When the token expires, CI fails at the step "Check the repo token". Create a new one and set it again in both repos.
+
 ## Local clusters
 
 - Always pass `--context` to Rotaseer and `kubectl`, and `--kube-context` to Helm. Do not rely on the current context.
@@ -57,7 +78,7 @@ The script uses its own kubeconfig file, so your current context stays as it is.
 - Do not log raw API errors, condition messages, provider config, env literals or any field that is not projected.
 - Keep every namespace explicit and document any cluster-scoped permission.
 - Do not claim a consumer adopted a credential without the evidence for its grade.
-- Plans print commands. Do not add code that runs them, and do not add telemetry.
+- Plans print commands. Only dashboard actions run steps, always as the signed in person, after a dry run and a confirm. Writing values stays in the CLI. Do not add telemetry.
 - Do not copy code from ESO or other projects. Write it here, with tests.
 
 ## Writing style

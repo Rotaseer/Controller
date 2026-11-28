@@ -15,11 +15,39 @@
 
 ## What it is
 
-Rotaseer is one product that replaces External Secrets Operator (ESO). It has three parts, all in one binary and one image:
+Rotaseer replaces External Secrets Operator (ESO). It syncs secrets from your cloud into Kubernetes, shows every secret in one place, and tells you exactly how to rotate each one, then proves every app picked up the new value.
+
+## Why
+
+Rotating a secret today is guesswork. You change the value in AWS or Vault, then hope that the sync ran, that the Secret changed, and that every pod restarted. Nobody can say which apps still hold the old value, so the old one is never safely retired. Rotaseer answers three questions for each credential:
+
+1. Can I rotate it now, and what blocks me?
+2. What are the exact steps, in order?
+3. Did every consumer really pick up the new version?
+
+## How it works
+
+```mermaid
+flowchart LR
+  P[Cloud provider<br>AWS, Azure, Vault, GCP] -->|controller reads values| C[rotaseer controller]
+  C -->|writes| S[Kubernetes Secret]
+  S --> W[Workloads]
+  C -->|restarts, with rollout Auto| W
+  V[rotaseer server<br>no Secret access] -->|reads objects, never values| K[(Kubernetes API)]
+  V --> D[Dashboard]
+  CLI[rotaseer CLI] -->|put, get-versions| P
+```
+
+1. You create a **SecretSource** (where to read and how to log in) and a **SyncedSecret** (which keys go into which Kubernetes Secret).
+2. The **controller** reads the values, writes the Secret, records the provider version it synced, and with rollout Auto restarts the workloads that read it.
+3. The **server** reads only the Kubernetes objects, never Secret values, and builds a rotation plan and a grade A to D per consumer. The **dashboard** shows it.
+4. To rotate, you write the new value with the **CLI** (`rotaseer put`), then sync and restart, from the dashboard or with the printed commands. The dashboard shows when every consumer runs the new version, and only then tells you to retire the old one.
+
+It has three parts:
 
 - **A sync controller.** `rotaseer controller` reads secrets from AWS Secrets Manager, Azure Key Vault, HashiCorp Vault KV v2 and Google Secret Manager, and writes them into Kubernetes Secrets. A fake provider exists for demos and tests. It records the exact provider version it synced, and with rollout Auto it restarts the workloads that read the Secret.
 - **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values. With dashboard actions on, signed in people can also sync, restart, and create or edit SyncedSecrets and SecretSources from it, and run the rotation plan steps, as themselves, with a dry run, a diff and a confirm before each change. Writing new values stays in the CLI. See [docs/threat-model.md](docs/threat-model.md#dashboard-actions).
-- **A CLI.** `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
+- **A CLI**, in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2). `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
 
 What it keeps from the first version: the rotation plan with ordered commands, the verifier with grades A to D, the map from credential to Secret to workload, and the read-only view of ESO objects, now used as an import view.
 
@@ -233,7 +261,7 @@ The full picture, including what changed now that Rotaseer reads values, is in [
 
 ## API
 
-The server API is GET only. List endpoints accept `search` (up to 100 characters), `namespace`, `limit` (1 to 200) and `offset`, and return `items`, `count`, `total` and `observedAt`.
+The read API is GET only. List endpoints accept `search` (up to 100 characters), `namespace`, `limit` (1 to 200) and `offset`, and return `items`, `count`, `total` and `observedAt`.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -252,6 +280,8 @@ The server API is GET only. List endpoints accept `search` (up to 100 characters
 | `/api/v1/dependencies/{namespace}/{externalsecret}` | Workloads mapped to an ExternalSecret target Secret |
 | `/api/v1/settings` | Namespace scope, Rotaseer and ESO capability, supported resources, and which features are connected |
 
+With dashboard actions on (`--actions`), the server also has `GET /api/v1/me`, `POST /api/v1/actions`, `GET /api/v1/manifest` and the `/auth/` login routes. Every change runs as the signed in person. See [docs/architecture.md](docs/architecture.md) for the request format.
+
 ## Status
 
 This is early software. Here is what has been tested and where.
@@ -260,11 +290,12 @@ This is early software. Here is what has been tested and where.
 | --- | --- |
 | Controller, CRDs and chart RBAC | Unit tests, and a live run on a temporary k3d cluster with the fake provider: first sync, version change, rollout Auto restart, force sync, repair of a deleted Secret, an unmanaged Secret left alone, and `kubectl auth can-i` checks for both ServiceAccounts |
 | AWS, Azure, Vault and GCP providers | Fake HTTP servers and fake transports only. None has been run against the real service yet |
-| Vault end to end | Not run yet. The plan is a Vault dev server on k3d |
+| Vault end to end | `scripts/kind-integration.sh`, in CI on kind and by hand on k3d: Vault dev server, Kubernetes auth, sync, rollout, `rotaseer put`, ESO import and convert |
 | CLI | Unit tests, and the commands in this README run by hand |
 | `rotaseer convert eso` | Golden files for AWS, Vault, GCP, Azure, fake, ClusterExternalSecret and `dataFrom` |
 | Server, plan and verifier | Unit tests and the demo fixture |
-| Dashboard | Vitest unit tests (78), run with and without `VITE_DEMO_MODE`, and the production build |
+| Dashboard | Vitest unit tests (79), run with and without `VITE_DEMO_MODE`, and the production build |
+| Dashboard actions | Unit tests, and by hand on k3d with Dex as the OIDC issuer: sync, restart, create, edit with diff, conflict and take over, a stale confirm refused, an Argo CD object refused, RBAC refusals, and the rotation plan buttons. ExternalSecret sync has unit tests only |
 
 Known gaps:
 
@@ -302,7 +333,7 @@ The end to end test in `scripts/kind-integration.sh` runs the controller, the se
 - [Rotaseer/UI](https://github.com/Rotaseer/UI): the dashboard and the public demo. The image built here bundles it.
 - [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2): the `rotaseer` CLI. It imports `api/v1alpha1` and `pkg/` from this repo.
 
-CI checks out the other two repos with the `ROTASEER_REPOS_TOKEN` secret, a token that can read the Rotaseer org.
+All three are private. CI reads the other two with the `ROTASEER_REPOS_TOKEN` secret, a fine-grained token that can only read these three repos. See [CONTRIBUTING.md](CONTRIBUTING.md#ci-secrets).
 
 ## Docs
 
