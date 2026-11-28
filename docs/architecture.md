@@ -272,9 +272,10 @@ With `--actions` (chart value `server.actions.enabled`) the server adds:
 | `GET /auth/login`, `GET /auth/callback` | OIDC authorization code flow with PKCE |
 | `POST /auth/logout` | Clears the session. Needs the CSRF header |
 | `GET /api/v1/me` | Whether actions are on, and the signed in user, groups and CSRF token |
-| `POST /api/v1/actions` | `{"action": "sync" or "restart", "kind", "namespace", "name", "dryRun"}` |
+| `POST /api/v1/actions` | `{"action": "sync", "restart" or "apply", "kind", "namespace", "name", "dryRun"}`, plus `manifest`, `resourceVersion` and `takeOver` for apply |
+| `GET /api/v1/manifest?kind=&namespace=&name=` | An editable SyncedSecret or SecretSource as YAML, read as the person, without status |
 
-`sync` sets `rotaseer.io/force-sync` on a SyncedSecret. `restart` sets `kubectl.kubernetes.io/restartedAt` on the pod template of a Deployment, StatefulSet or DaemonSet, like `kubectl rollout restart`. Both are merge patches sent as the person, with field manager `rotaseer-dashboard`, and only in the watched namespaces. The outcome is `allowed` (dry run passed), `applied`, `forbidden`, `not_found`, `invalid` or `failed`. Without `--actions`, `/api/v1/me` answers `{"actions": false}` and the other routes do not exist.
+`sync` sets `rotaseer.io/force-sync` on a SyncedSecret, or `force-sync` on an ExternalSecret. `restart` sets `kubectl.kubernetes.io/restartedAt` on the pod template of a Deployment, StatefulSet or DaemonSet, like `kubectl rollout restart`. Both are merge patches sent as the person, with field manager `rotaseer-dashboard`, and only in the watched namespaces. `apply` is a server-side apply of a SyncedSecret or SecretSource manifest; the dry run returns a line diff and the resource version, and the real apply must send that version back. The outcome is `allowed` (dry run passed), `applied`, `unchanged`, `conflict`, `forbidden`, `not_found`, `invalid` or `failed`. Without `--actions`, `/api/v1/me` answers `{"actions": false}` and the other routes do not exist.
 
 ## Read-only API
 

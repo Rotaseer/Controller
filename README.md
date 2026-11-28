@@ -18,7 +18,7 @@
 Rotaseer is one product that replaces External Secrets Operator (ESO). It has three parts, all in one binary and one image:
 
 - **A sync controller.** `rotaseer controller` reads secrets from AWS Secrets Manager, Azure Key Vault, HashiCorp Vault KV v2 and Google Secret Manager, and writes them into Kubernetes Secrets. A fake provider exists for demos and tests. It records the exact provider version it synced, and with rollout Auto it restarts the workloads that read the Secret.
-- **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values. With dashboard actions on, signed in people can also sync and restart from it, as themselves, with a dry run and a confirm before each change. See [docs/threat-model.md](docs/threat-model.md#dashboard-actions).
+- **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values. With dashboard actions on, signed in people can also sync, restart, and create or edit SyncedSecrets and SecretSources from it, and run the rotation plan steps, as themselves, with a dry run, a diff and a confirm before each change. Writing new values stays in the CLI. See [docs/threat-model.md](docs/threat-model.md#dashboard-actions).
 - **A CLI.** `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
 
 What it keeps from the first version: the rotation plan with ordered commands, the verifier with grades A to D, the map from credential to Secret to workload, and the read-only view of ESO objects, now used as an import view.
@@ -227,7 +227,7 @@ Retire is recommended only when every consumer is at grade B or better and the s
 - **The server never sees values.** It runs with its own ServiceAccount and has no RBAC on Secrets. It uses `get`, `list` and `watch` only.
 - **No values outside Secrets.** Values and hashes of values never go into status, annotations, events or logs. Change detection compares the new data with the current Secret in memory, and status records provider version ids only, never a value or a hash. Provider errors keep a category and fixed text only.
 - **Rollout is optional.** With `controller.rollout.auto=true`, the default, the controller also gets `list` and `patch` on Deployments, StatefulSets and DaemonSets, to set `rotaseer.io/restarted-at`. Set it to `false` to keep the controller away from workloads.
-- **The dashboard has no login.** Reach it through `kubectl port-forward` or another private path.
+- **The dashboard has no login unless actions are on.** Without actions it is read only; reach it through `kubectl port-forward` or another private path.
 
 The full picture, including what changed now that Rotaseer reads values, is in [docs/threat-model.md](docs/threat-model.md).
 
@@ -264,7 +264,7 @@ This is early software. Here is what has been tested and where.
 | CLI | Unit tests, and the commands in this README run by hand |
 | `rotaseer convert eso` | Golden files for AWS, Vault, GCP, Azure, fake, ClusterExternalSecret and `dataFrom` |
 | Server, plan and verifier | Unit tests and the demo fixture |
-| Dashboard | Vitest unit tests (69), run with and without `VITE_DEMO_MODE`, and the production build |
+| Dashboard | Vitest unit tests (78), run with and without `VITE_DEMO_MODE`, and the production build |
 
 Known gaps:
 

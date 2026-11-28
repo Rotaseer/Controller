@@ -50,6 +50,8 @@ func newFixture(t *testing.T) *fixture {
 	scheme := runtime.NewScheme()
 	listKinds := map[schema.GroupVersionResource]string{
 		syncedSecrets:            "SyncedSecretList",
+		secretSources:            "SecretSourceList",
+		externalSecrets:          "ExternalSecretList",
 		workloads["Deployment"]:  "DeploymentList",
 		workloads["StatefulSet"]: "StatefulSetList",
 		workloads["DaemonSet"]:   "DaemonSetList",
@@ -58,6 +60,7 @@ func newFixture(t *testing.T) *fixture {
 		dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listKinds,
 			object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "orders-db"),
 			object("apps/v1", "Deployment", "billing", "orders-api"),
+			object("external-secrets.io/v1", "ExternalSecret", "billing", "legacy-db"),
 		),
 		events: kubefake.NewSimpleClientset(),
 		audit:  &bytes.Buffer{},
@@ -191,5 +194,16 @@ func TestForbiddenByRBAC(t *testing.T) {
 	events, _ := f.events.CoreV1().Events("billing").List(context.Background(), metav1.ListOptions{})
 	if len(events.Items) != 0 {
 		t.Fatal("a refused change must not record an event")
+	}
+}
+
+func TestSyncAnExternalSecret(t *testing.T) {
+	f := newFixture(t)
+	res := f.runner.Run(context.Background(), ana, Request{Action: Sync, Kind: "ExternalSecret", Namespace: "billing", Name: "legacy-db"})
+	if res.Outcome != "applied" {
+		t.Fatalf("outcome = %+v", res)
+	}
+	if got := f.annotations(t, externalSecrets, "legacy-db", "metadata", "annotations"); got[esoForceSync] != "1795860000" {
+		t.Fatalf("force-sync annotation = %v", got)
 	}
 }

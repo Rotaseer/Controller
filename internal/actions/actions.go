@@ -31,14 +31,19 @@ const (
 	Sync = "sync"
 	// Restart rolls the pods of a Deployment, StatefulSet or DaemonSet, like kubectl rollout restart.
 	Restart = "restart"
+	// Apply creates or edits a SyncedSecret or a SecretSource from a manifest, with server-side apply.
+	Apply = "apply"
 
 	forceSyncAnnotation = "rotaseer.io/force-sync"
 	restartAnnotation   = "kubectl.kubernetes.io/restartedAt"
+	esoForceSync        = "force-sync"
 )
 
 var (
-	syncedSecrets = schema.GroupVersionResource{Group: "rotaseer.io", Version: "v1alpha1", Resource: "syncedsecrets"}
-	workloads     = map[string]schema.GroupVersionResource{
+	syncedSecrets   = schema.GroupVersionResource{Group: "rotaseer.io", Version: "v1alpha1", Resource: "syncedsecrets"}
+	secretSources   = schema.GroupVersionResource{Group: "rotaseer.io", Version: "v1alpha1", Resource: "secretsources"}
+	externalSecrets = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+	workloads       = map[string]schema.GroupVersionResource{
 		"Deployment":  {Group: "apps", Version: "v1", Resource: "deployments"},
 		"StatefulSet": {Group: "apps", Version: "v1", Resource: "statefulsets"},
 		"DaemonSet":   {Group: "apps", Version: "v1", Resource: "daemonsets"},
@@ -53,15 +58,30 @@ type Request struct {
 	Name      string `json:"name"`
 	// DryRun only checks the change. The dashboard always sends a dry run first.
 	DryRun bool `json:"dryRun"`
+	// Manifest is the YAML or JSON object for apply.
+	Manifest string `json:"manifest,omitempty"`
+	// ResourceVersion is what the dry run of an apply returned. The apply fails
+	// with a conflict when the object changed since, so nobody overwrites a
+	// change they did not see. "new" means the object did not exist.
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// TakeOver forces the apply to take fields another field manager owns,
+	// such as an earlier kubectl apply. Refused on objects a GitOps tool manages.
+	TakeOver bool `json:"takeOver,omitempty"`
 }
 
 // Result says what happened. Outcome is applied, allowed (a dry run that would
-// pass), forbidden, not_found, invalid or failed.
+// pass), unchanged (an apply that changes nothing), conflict, forbidden,
+// not_found, invalid or failed.
 type Result struct {
 	Outcome string `json:"outcome"`
 	DryRun  bool   `json:"dryRun"`
 	// Change describes the change in words, for the confirm dialog.
 	Change string `json:"change"`
+	// Diff, Version and Managed are set for apply only.
+	Diff            string `json:"diff,omitempty"`
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// Managed names the GitOps tool that owns the object and would revert an edit.
+	Managed string `json:"managed,omitempty"`
 }
 
 // ClientFactory returns a dynamic client that acts as the given person.
@@ -104,6 +124,9 @@ func Impersonating(base *rest.Config) ClientFactory {
 
 // Run checks and, unless it is a dry run, applies the request.
 func (r *Runner) Run(ctx context.Context, id auth.Identity, req Request) Result {
+	if req.Action == Apply {
+		return r.apply(ctx, id, req)
+	}
 	target, patch, change, err := r.plan(req)
 	if err != nil {
 		r.log(id, req, "invalid")
@@ -137,13 +160,18 @@ func (r *Runner) plan(req Request) (schema.GroupVersionResource, []byte, string,
 	stamp := r.now().UTC()
 	switch req.Action {
 	case Sync:
-		if req.Kind != "SyncedSecret" {
-			return schema.GroupVersionResource{}, nil, "", errors.New("sync works on a SyncedSecret")
+		gvr, annotation := syncedSecrets, forceSyncAnnotation
+		switch req.Kind {
+		case "SyncedSecret":
+		case "ExternalSecret":
+			gvr, annotation = externalSecrets, esoForceSync
+		default:
+			return schema.GroupVersionResource{}, nil, "", errors.New("sync works on a SyncedSecret or an ExternalSecret")
 		}
 		patch, _ := json.Marshal(map[string]interface{}{"metadata": map[string]interface{}{
-			"annotations": map[string]string{forceSyncAnnotation: strconv.FormatInt(stamp.Unix(), 10)},
+			"annotations": map[string]string{annotation: strconv.FormatInt(stamp.Unix(), 10)},
 		}})
-		return syncedSecrets, patch, fmt.Sprintf("Sync SyncedSecret %s/%s from its source now", req.Namespace, req.Name), nil
+		return gvr, patch, fmt.Sprintf("Sync %s %s/%s from its source now", req.Kind, req.Namespace, req.Name), nil
 	case Restart:
 		gvr, ok := workloads[req.Kind]
 		if !ok {
@@ -165,6 +193,8 @@ func outcomeOf(err error, dryRun bool) string {
 		return "applied"
 	case apierrors.IsForbidden(err):
 		return "forbidden"
+	case apierrors.IsConflict(err):
+		return "conflict"
 	case apierrors.IsNotFound(err):
 		return "not_found"
 	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
@@ -177,7 +207,7 @@ func (r *Runner) log(id auth.Identity, req Request, outcome string) {
 	r.audit.Info("dashboard action",
 		"audit", true, "user", id.User, "groups", id.Groups,
 		"action", req.Action, "kind", req.Kind, "namespace", req.Namespace, "name", req.Name,
-		"dry_run", req.DryRun, "outcome", outcome)
+		"dry_run", req.DryRun, "take_over", req.TakeOver, "outcome", outcome)
 }
 
 // event records the change on the object, so kubectl describe shows who did it.
@@ -185,9 +215,11 @@ func (r *Runner) event(ctx context.Context, id auth.Identity, req Request, chang
 	if r.events == nil {
 		return
 	}
-	apiVersion := "apps/v1"
-	if req.Kind == "SyncedSecret" {
-		apiVersion = "rotaseer.io/v1alpha1"
+	apiVersion := map[string]string{
+		"SyncedSecret": "rotaseer.io/v1alpha1", "SecretSource": "rotaseer.io/v1alpha1", "ExternalSecret": "external-secrets.io/v1",
+	}[req.Kind]
+	if apiVersion == "" {
+		apiVersion = "apps/v1"
 	}
 	now := metav1.NewTime(r.now())
 	_, err := r.events.CoreV1().Events(req.Namespace).Create(ctx, &corev1.Event{

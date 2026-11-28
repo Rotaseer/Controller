@@ -39,6 +39,12 @@ func (f fakeRunner) Run(_ context.Context, id auth.Identity, req actions.Request
 	return actions.Result{Outcome: f.outcome, DryRun: req.DryRun}
 }
 
+func (f fakeRunner) Get(_ context.Context, id auth.Identity, kind, namespace, name string) actions.Manifest {
+	*f.who = id
+	*f.got = actions.Request{Kind: kind, Namespace: namespace, Name: name}
+	return actions.Manifest{Outcome: f.outcome, Manifest: "kind: " + kind}
+}
+
 func call(t *testing.T, h http.Handler, method, path, body string, csrf bool) (*httptest.ResponseRecorder, map[string]interface{}) {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -97,12 +103,27 @@ func TestActionNeedsSessionAndCSRF(t *testing.T) {
 }
 
 func TestActionOutcomeStatus(t *testing.T) {
-	for outcome, want := range map[string]int{"forbidden": 403, "not_found": 404, "invalid": 400, "failed": 502, "weird": 502} {
+	for outcome, want := range map[string]int{"forbidden": 403, "not_found": 404, "invalid": 400, "failed": 502, "conflict": 409, "unchanged": 200, "weird": 502} {
 		var got actions.Request
 		var who auth.Identity
 		h := NewServer(staticReader{}).WithActions(fakeSessions{signedIn: true}, fakeRunner{got: &got, who: &who, outcome: outcome}).Handler()
 		if rec, _ := call(t, h, http.MethodPost, "/api/v1/actions", `{"action":"sync"}`, true); rec.Code != want {
 			t.Errorf("%s = %d, want %d", outcome, rec.Code, want)
 		}
+	}
+}
+
+func TestManifestNeedsSession(t *testing.T) {
+	var got actions.Request
+	var who auth.Identity
+	runner := fakeRunner{got: &got, who: &who, outcome: "allowed"}
+	signedOut := NewServer(staticReader{}).WithActions(fakeSessions{}, runner).Handler()
+	if rec, _ := call(t, signedOut, http.MethodGet, "/api/v1/manifest?kind=SyncedSecret&namespace=billing&name=a", "", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("signed out = %d", rec.Code)
+	}
+	h := NewServer(staticReader{}).WithActions(fakeSessions{signedIn: true}, runner).Handler()
+	rec, out := call(t, h, http.MethodGet, "/api/v1/manifest?kind=SyncedSecret&namespace=billing&name=a", "", false)
+	if rec.Code != http.StatusOK || out["manifest"] != "kind: SyncedSecret" || got.Name != "a" || who.User != "ana@example.com" {
+		t.Fatalf("manifest = %d %v %+v", rec.Code, out, got)
 	}
 }
