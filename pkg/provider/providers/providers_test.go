@@ -28,6 +28,7 @@ func TestLocalAWSCredentials(t *testing.T) {
 	// Keep the default chain away from the shared config of the machine.
 	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
+	t.Setenv("AWS_PROFILE", "")
 	spec := v1alpha1.ProviderSpec{AWS: &v1alpha1.AWSProvider{Region: "eu-west-1", Auth: v1alpha1.AWSAuth{SecretRef: &v1alpha1.AWSSecretRef{Name: "aws-creds", AccessKeyIDKey: "id", SecretAccessKeyKey: "secret"}}}}
 	if _, err := Default().Build(context.Background(), provider.Source{Spec: spec}, provider.StaticCredentials{}); provider.CategoryOf(err) != provider.NotFound {
 		t.Errorf("default reads the auth Secret: %v", err)
