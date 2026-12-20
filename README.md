@@ -71,7 +71,7 @@ kubectl create secret docker-registry ghcr-pull --namespace rotaseer \
   --docker-server=ghcr.io --docker-username=<github-user> --docker-password="$GITHUB_TOKEN"
 
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.0 --namespace rotaseer \
+  --version 0.3.1 --namespace rotaseer \
   --set 'imagePullSecrets[0].name=ghcr-pull' \
   --set 'namespaces={checkout,payments}'
 ```
