@@ -49,7 +49,6 @@ Writing new secret values is never done by the server. It stays in the CLI (`rot
 
 - `ci.yml` on push to main and pull requests: verify (tests, chart checks, image build) and kind-e2e.
 - `release.yml` on a `v*` tag: image to `ghcr.io/rotaseer/controller`, chart to `oci://ghcr.io/rotaseer/charts`.
-- The repo checkouts need the `ROTASEER_REPOS_TOKEN` secret, a fine-grained token with Contents read only on Controller, UI and CLI-v2. See CONTRIBUTING.md, CI secrets.
 
 ## Rules
 

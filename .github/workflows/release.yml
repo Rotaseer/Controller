@@ -21,15 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Check the repo token
-        env:
-          TOKEN: ${{ secrets.ROTASEER_REPOS_TOKEN }}
-        run: test -n "$TOKEN" || { echo "::error::Secret ROTASEER_REPOS_TOKEN is missing. See CONTRIBUTING.md, CI secrets."; exit 1; }
       - name: Check out the UI
         uses: actions/checkout@v6
         with:
           repository: Rotaseer/UI
-          token: ${{ secrets.ROTASEER_REPOS_TOKEN }}
           path: .deps/UI
 
       - name: Read the version from the tag

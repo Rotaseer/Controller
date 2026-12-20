@@ -333,7 +333,7 @@ The end to end test in `scripts/kind-integration.sh` runs the controller, the se
 - [Rotaseer/UI](https://github.com/Rotaseer/UI): the dashboard and the public demo. The image built here bundles it.
 - [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2): the `rotaseer` CLI. It imports `api/v1alpha1` and `pkg/` from this repo.
 
-All three are private. CI reads the other two with the `ROTASEER_REPOS_TOKEN` secret, a fine-grained token that can only read these three repos. See [CONTRIBUTING.md](CONTRIBUTING.md#ci-secrets).
+All three are public, so CI reads the other two without a token.
 
 ## Docs
 

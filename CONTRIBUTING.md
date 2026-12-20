@@ -49,18 +49,6 @@ The script uses its own kubeconfig file, so your current context stays as it is.
 
 `.github/workflows/release.yml` runs on a `v*` tag. It publishes the multi-arch image to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts`.
 
-## CI secrets
-
-All three Rotaseer repos are private, so CI needs one secret to read the other two.
-
-| Secret | In repos | What it is |
-| --- | --- | --- |
-| `ROTASEER_REPOS_TOKEN` | Controller (Actions), CLI-v2 (Actions and Dependabot) | A fine-grained personal access token. Resource owner: Rotaseer. Repositories: Controller, UI and CLI-v2 only. Permission: Contents read only. Nothing else |
-
-Never use a classic token here: it reaches every repo of its owner. Read only deploy keys would be better, but the Rotaseer org has them turned off; an org owner can turn them on in the org settings, under Repository, Deploy keys.
-
-When the token expires, CI fails at the step "Check the repo token". Create a new one and set it again in both repos.
-
 ## Local clusters
 
 - Always pass `--context` to Rotaseer and `kubectl`, and `--kube-context` to Helm. Do not rely on the current context.
