@@ -68,7 +68,7 @@ kubectl create namespace checkout
 kubectl create namespace payments
 
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.1 --namespace rotaseer --create-namespace \
+  --version 0.3.2 --namespace rotaseer --create-namespace \
   --set 'namespaces={checkout,payments}'
 ```
 
