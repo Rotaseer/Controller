@@ -61,22 +61,11 @@ The demo uses fictional data for a company called Northwind Pay. It rotates `pro
 
 Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts/rotaseer`. The chart uses the image of its own version by default.
 
-The packages are private for now, so the cluster and Helm need a GitHub token with `read:packages`:
-
 ```sh
-echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username <github-user> --password-stdin
-
-kubectl create namespace rotaseer
-kubectl create secret docker-registry ghcr-pull --namespace rotaseer \
-  --docker-server=ghcr.io --docker-username=<github-user> --docker-password="$GITHUB_TOKEN"
-
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.1 --namespace rotaseer \
-  --set 'imagePullSecrets[0].name=ghcr-pull' \
+  --version 0.3.1 --namespace rotaseer --create-namespace \
   --set 'namespaces={checkout,payments}'
 ```
-
-Drop the login, the pull Secret and the `imagePullSecrets` value once the packages are public.
 
 To run a local build instead, build the image and point the chart at it:
 
