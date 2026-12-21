@@ -61,7 +61,12 @@ The demo uses fictional data for a company called Northwind Pay. It rotates `pro
 
 Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts/rotaseer`. The chart uses the image of its own version by default.
 
+The namespaces you list must exist first, the chart adds RBAC in each of them.
+
 ```sh
+kubectl create namespace checkout
+kubectl create namespace payments
+
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
   --version 0.3.1 --namespace rotaseer --create-namespace \
   --set 'namespaces={checkout,payments}'
