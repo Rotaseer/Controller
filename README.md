@@ -15,7 +15,7 @@
 
 ## What it is
 
-Rotaseer replaces External Secrets Operator (ESO). It syncs secrets from your cloud into Kubernetes, shows every secret in one place, and tells you exactly how to rotate each one, then proves every app picked up the new value.
+Rotaseer shows every secret in your cluster, tells you exactly how to rotate each one, then proves every app picked up the new value. It works on top of External Secrets Operator (ESO), with no access to Secrets, or replaces it and syncs secrets from your cloud itself. See [Use with ESO](#use-with-eso).
 
 ## Why
 
@@ -207,6 +207,21 @@ rotaseer edit -i key.txt orders.enc.yaml
 ```
 
 Keys and structure stay readable, and each value becomes `ENC[AES256_GCM,...]`. `decrypt` prints to stdout only. The CLI lives in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2), with the file format and every command in its `docs/cli.md`.
+
+## Use with ESO
+
+Keep ESO for the sync and install only the Rotaseer server. It reads ExternalSecrets, SecretStores and workloads, never Secret values, and has no RBAC on Secrets.
+
+```sh
+helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
+  --version 0.3.2 --namespace rotaseer --create-namespace \
+  --set controller.enabled=false \
+  --set 'namespaces={checkout,payments}'
+```
+
+You get the inventory, the rotation plan and a grade per consumer for every ExternalSecret, with the same steps: fix version pins, write the new value, force-sync, restart, verify, retire. Tested with ESO 3.0 (`external-secrets.io/v1`).
+
+The proof is weaker than with the Rotaseer controller. ESO does not record which provider version it synced, so Rotaseer uses the ESO update events and `status.refreshTime`. Grades of B are possible; the exact version and old version access need AWS metadata. To get the full proof, move an ExternalSecret to a SyncedSecret, see [Migrate from ESO](#migrate-from-eso).
 
 ## Migrate from ESO
 
