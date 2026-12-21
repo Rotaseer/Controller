@@ -10,7 +10,7 @@ Rotaseer is one binary, `rotaseer`, built into one image. It replaces External S
 | Server (API and dashboard) | `rotaseer server` | Second Deployment, same image, its own ServiceAccount | No | Nothing |
 | CLI | `rotaseer keygen`, `encrypt`, `decrypt`, `edit`, `convert`, `get-versions`, `put` | Your laptop or CI | `decrypt` and `edit` read local files. `put` writes to a provider. `get-versions` reads metadata only | Local files, and remote versions with `put` |
 
-`cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2), described in its [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md).
+`cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), described in its [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md).
 
 ```mermaid
 flowchart LR
@@ -261,7 +261,7 @@ ESO objects stay visible while a cluster moves over. The server lists them read-
 - For an ExternalSecret owned by a ClusterExternalSecret, the force sync and refresh fixes patch the parent once, because the parent removes annotations set on its children.
 - Each ESO credential gets a note with the migration command: `kubectl get externalsecret <n> -n <ns> -o yaml | rotaseer convert eso -`.
 
-`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md#convert-eso).
+`rotaseer convert eso` does the conversion offline. What it maps and what it reports is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#convert-eso).
 
 ## Dashboard actions
 

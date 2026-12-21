@@ -4,7 +4,7 @@ Keep changes small and keep the security model in [docs/threat-model.md](docs/th
 
 ## Layout
 
-- `cmd/rotaseer`: the cluster binary, with the `controller` and `server` commands. The CLI is in [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2) and the dashboard in [Rotaseer/UI](https://github.com/Rotaseer/UI).
+- `cmd/rotaseer`: the cluster binary, with the `controller` and `server` commands. The CLI is in [Rotaseer/CLI](https://github.com/Rotaseer/CLI) and the dashboard in [Rotaseer/UI](https://github.com/Rotaseer/UI).
 - `api/v1alpha1`: the `rotaseer.io` types, with hand-written deepcopy.
 - `internal/controller`: the sync engine.
 - `pkg/provider`, `pkg/crypt`, `pkg/convert`: the providers, the encrypted file format and the ESO converter. They are public because the CLI imports them, so a breaking change here needs a matching change in the CLI.
@@ -30,7 +30,7 @@ If you change the converter output on purpose, refresh its golden files:
 
     go test ./pkg/convert -update
 
-The end to end test builds the image, installs the chart, runs Vault in dev mode and checks sync, rollout, grades, RBAC, `rotaseer put`, the ESO import view and `rotaseer convert`. The manifests are in `deploy/e2e`. It needs Docker, kind v0.33 or newer, kubectl, Helm, Go, curl and jq. It builds the CLI from `../CLI-v2` against this checkout. CI runs it with kind:
+The end to end test builds the image, installs the chart, runs Vault in dev mode and checks sync, rollout, grades, RBAC, `rotaseer put`, the ESO import view and `rotaseer convert`. The manifests are in `deploy/e2e`. It needs Docker, kind v0.33 or newer, kubectl, Helm, Go, curl and jq. It builds the CLI from `../CLI` against this checkout. CI runs it with kind:
 
     bash scripts/kind-integration.sh
 

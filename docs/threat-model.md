@@ -136,7 +136,7 @@ What a compromised server could still do with actions on: act as any user it may
 
 ## CLI and the encrypted file format
 
-The format is in [cli.md](https://github.com/Rotaseer/CLI-v2/blob/main/docs/cli.md#file-format).
+The format is in [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md#file-format).
 
 | Threat | Controls | Residual risk |
 |---|---|---|

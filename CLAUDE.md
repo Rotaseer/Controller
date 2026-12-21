@@ -7,7 +7,7 @@ Rotaseer Controller. Module path: `github.com/Rotaseer/Controller`. One binary, 
 
 The goal: rotate a secret and prove every app picked up the new value, then retire the old one safely. Replaces External Secrets Operator.
 
-Other repos: the dashboard is [Rotaseer/UI](https://github.com/Rotaseer/UI), bundled into the image built here. The CLI is [Rotaseer/CLI-v2](https://github.com/Rotaseer/CLI-v2), which imports `api/v1alpha1` and `pkg/` from this repo. Clone both next to this one.
+Other repos: the dashboard is [Rotaseer/UI](https://github.com/Rotaseer/UI), bundled into the image built here. The CLI is [Rotaseer/CLI](https://github.com/Rotaseer/CLI), which imports `api/v1alpha1` and `pkg/` from this repo. Clone both next to this one.
 
 ## Commands
 
@@ -26,7 +26,7 @@ Behind the Zscaler proxy, kind cannot start. Use k3d with the CA bundle:
 
 - `cmd/rotaseer`: the binary. `main.go` wires config, clients, the controller, the server and dashboard actions.
 - `api/v1alpha1`: the CRD types (`SecretSource`, `ClusterSecretSource`, `SyncedSecret`), with hand-written deepcopy. Public, the CLI uses it.
-- `pkg/provider`, `pkg/crypt`, `pkg/convert`: providers, the encrypted file format, the ESO converter. Public, the CLI uses them. A breaking change here needs a release and a bump in CLI-v2.
+- `pkg/provider`, `pkg/crypt`, `pkg/convert`: providers, the encrypted file format, the ESO converter. Public, the CLI uses them. A breaking change here needs a release and a bump in CLI.
 - `internal/controller`: the sync engine.
 - `internal/discovery`, `internal/analyzer`, `internal/verify`, `internal/model`, `internal/api`: the server, the rotation plan rules, the grades and the HTTP API.
 - `internal/auth`: OIDC login (PKCE, state, nonce) and the sealed session cookie.

@@ -62,7 +62,7 @@ Commands:
   controller  Sync SecretSources into Kubernetes Secrets
   server      Serve the API and the dashboard
 
-The rotaseer CLI is in https://github.com/Rotaseer/CLI-v2.
+The rotaseer CLI is in https://github.com/Rotaseer/CLI.
 `
 
 func runController(ctx context.Context, args []string, stdout, stderr io.Writer) int {
