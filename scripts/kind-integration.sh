@@ -193,6 +193,15 @@ wait_until "SyncedSecret checkout/takeover refused" ready syncedsecret checkout 
 kctl --namespace checkout rollout status deployment/checkout-api --timeout=180s
 kctl --namespace billing rollout status deployment/invoice-worker --timeout=180s
 
+step "Reject a change of the target name"
+if kctl --namespace checkout patch syncedsecret orders-db --dry-run=server --type merge \
+  -p '{"spec":{"target":{"name":"orders-db-renamed"}}}' >/dev/null 2>&1; then
+  fail "spec.target.name of checkout/orders-db could be changed"
+fi
+kctl --namespace checkout patch syncedsecret orders-db --dry-run=server --type merge \
+  -p '{"spec":{"target":{"name":"orders-db"}}}' >/dev/null ||
+  fail "setting spec.target.name to the SyncedSecret name was rejected"
+
 step "Check the managed Secrets"
 # check_secret <namespace> <name> <secret key> <remote key> <version> <value>
 check_secret() {

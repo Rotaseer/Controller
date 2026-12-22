@@ -66,7 +66,7 @@ The auth Secrets and ServiceAccounts of a SecretSource live in its namespace. Re
 |---|---|
 | `spec.sourceRef` | `kind` (`SecretSource` or `ClusterSecretSource`) and `name` |
 | `spec.refreshInterval` | Duration, default `1h`, at least `10s` |
-| `spec.target.name` | The Secret to write. Defaults to the SyncedSecret name |
+| `spec.target.name` | The Secret to write. Defaults to the SyncedSecret name. It cannot change, because the old Secret would stay behind with a stale value |
 | `spec.data[]` | `secretKey` and `remoteRef` with `key`, optional `property` (a top level field of a JSON value, or a dotted path into nested objects when no top level field has that name) and optional `version` (a pin) |
 | `spec.dataFrom[]` | `key` of a JSON object. Each field becomes one Secret key |
 | `spec.rollout.strategy` | `Auto` or `Manual`, default `Manual` |
