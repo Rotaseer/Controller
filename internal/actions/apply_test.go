@@ -228,6 +228,17 @@ func TestManagedBy(t *testing.T) {
 	if managedBy(u) != "Helm" {
 		t.Fatal("Helm must be detected")
 	}
+	u = object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")
+	u.SetLabels(map[string]string{"app.kubernetes.io/instance": "payments", "app.kubernetes.io/managed-by": "platform"})
+	u.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "payments", "meta.helm.sh/release-namespace": "billing"})
+	if managedBy(u) != "Helm" {
+		t.Fatal("Helm must be detected from the release annotations when the label is overridden")
+	}
+	u = object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")
+	u.SetLabels(map[string]string{"app.kubernetes.io/instance": "payments", "kustomize.toolkit.fluxcd.io/name": "payments"})
+	if managedBy(u) != "Flux" {
+		t.Fatal("Flux must win over the generic instance label")
+	}
 	if managedBy(object("rotaseer.io/v1alpha1", "SyncedSecret", "billing", "a")) != "" {
 		t.Fatal("an object without tracking is not managed")
 	}
