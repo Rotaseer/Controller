@@ -129,7 +129,11 @@ func unquoteDouble(s string) (string, int, error) {
 				b.WriteByte('\r')
 			case 't':
 				b.WriteByte('\t')
+			case '\\', '"':
+				b.WriteByte(s[i])
 			default:
+				// Like other dotenv parsers, keep the backslash of an unknown escape.
+				b.WriteByte('\\')
 				b.WriteByte(s[i])
 			}
 		default:

@@ -378,3 +378,37 @@ func TestKeyPathEncodingIsUnambiguous(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestDotenvEscapes(t *testing.T) {
+	id := newIdentity(t)
+	for _, tc := range []struct{ line, want string }{
+		{`P="C:\Users\test"`, `C:\Users` + "\t" + `est`},
+		{`P="C:\Users\data"`, `C:\Users\data`},
+		{`P="a\\b \"q\" \n"`, `a\b "q" ` + "\n"},
+		{`P='a\b'`, `a\b`},
+		{`P=a\b`, `a\b`},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			enc := encrypt(t, tc.line+"\n", FormatDotenv, id.Recipient().String())
+			out, _, err := Decrypt([]byte(enc), FormatDotenv, []age.Identity{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := encrypt(t, string(out), FormatDotenv, id.Recipient().String())
+			out2, _, err := Decrypt([]byte(again), FormatDotenv, []age.Identity{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != string(out2) {
+				t.Fatalf("second round trip changed the file: %q then %q", out, out2)
+			}
+			d, err := parseDotenv(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := d.lines[0].value; got != tc.want {
+				t.Fatalf("value %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
