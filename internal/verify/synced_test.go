@@ -72,6 +72,30 @@ func TestSyncedUsesExactVersions(t *testing.T) {
 	}
 }
 
+// A binding that synced last but has no version id must not decide the new
+// version when another binding has one.
+func TestSyncedNewVersionComesFromAVersionedBinding(t *testing.T) {
+	credential := rotaseerCredential(
+		syncedBinding(checkoutSS, "v3", t0, "v2", checkoutWL),
+		syncedBinding(billingSS, "", t0.Add(time.Minute), "", invoiceWL),
+	)
+	rotation := Synced(credential, map[model.ObjectRef]Observation{}, 0, t0.Add(5*time.Minute))
+	if rotation == nil {
+		t.Fatal("a binding on a new version is a rotation")
+	}
+	if rotation.NewVersion != "v3" || !rotation.T0.Equal(t0) {
+		t.Fatalf("want new version v3 at t0, got %q at %s", rotation.NewVersion, rotation.T0)
+	}
+	for _, proof := range rotation.Bindings {
+		if proof.ExternalSecret == checkoutSS && proof.Status != "updated" {
+			t.Fatalf("checkout holds the new version, got %#v", proof)
+		}
+		if proof.ExternalSecret == billingSS && proof.Status == "updated" {
+			t.Fatalf("billing has no version id, it cannot be proven updated: %#v", proof)
+		}
+	}
+}
+
 // The controller stamps restarted-at with the change time in whole seconds,
 // a moment before it records the sync time with more precision.
 func TestSyncedCountsTheControllerRestartAcrossClockPrecision(t *testing.T) {

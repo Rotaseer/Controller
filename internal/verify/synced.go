@@ -15,22 +15,26 @@ import (
 // Synced events or earlier collection passes, or the version a lagging binding
 // still holds. It returns nil when no binding ever changed version.
 func Synced(credential model.Credential, consumers map[model.ObjectRef]Observation, soak time.Duration, now time.Time) *model.Rotation {
-	var newest *model.Binding
-	versioned := false
+	var newest, newestVersioned *model.Binding
 	for i := range credential.Bindings {
 		binding := &credential.Bindings[i]
 		if binding.SyncedAt == nil {
 			continue
 		}
-		if binding.SyncedVersion != "" {
-			versioned = true
-		}
 		if newest == nil || binding.SyncedAt.After(*newest.SyncedAt) {
 			newest = binding
+		}
+		if binding.SyncedVersion != "" && (newestVersioned == nil || binding.SyncedAt.After(*newestVersioned.SyncedAt)) {
+			newestVersioned = binding
 		}
 	}
 	if newest == nil {
 		return nil
+	}
+	// A binding without a version id says nothing about which version is new.
+	versioned := newestVersioned != nil
+	if versioned {
+		newest = newestVersioned
 	}
 	newVersion := ""
 	if versioned {
