@@ -68,7 +68,7 @@ kubectl create namespace checkout
 kubectl create namespace payments
 
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.2 --namespace rotaseer --create-namespace \
+  --version 0.3.3 --namespace rotaseer --create-namespace \
   --set 'namespaces={checkout,payments}'
 ```
 
@@ -214,7 +214,7 @@ Keep ESO for the sync and install only the Rotaseer server. It reads ExternalSec
 
 ```sh
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.2 --namespace rotaseer --create-namespace \
+  --version 0.3.3 --namespace rotaseer --create-namespace \
   --set controller.enabled=false \
   --set 'namespaces={checkout,payments}'
 ```
