@@ -175,7 +175,7 @@ flowchart LR
   G --> VF --> API
 ```
 
-1. The collector lists Rotaseer, ESO and workload objects on a timer, in the listed namespaces only. Two event trackers list and watch core events: one for `Synced` events on SyncedSecrets, one for ESO `Updated` events.
+1. The collector lists Rotaseer, ESO and workload objects on a timer (`--refresh-interval`, 30s by default), in the listed namespaces only. After a change applied from the dashboard it runs every 3s for 2 minutes, so the dashboard can follow the sync and the rollout. Two event trackers list and watch core events: one for `Synced` events on SyncedSecrets, one for ESO `Updated` events.
 2. Each object is projected into a small internal type right away. Raw objects are not cached. From a source or store spec it keeps only the provider type, where it points (region, vault URL, server and mount, or project) and the auth method name. Fake data, auth Secret names and condition messages are never read.
 3. The collector reads:
    - SecretSources and ClusterSecretSources: provider, location, auth method name, Ready state.

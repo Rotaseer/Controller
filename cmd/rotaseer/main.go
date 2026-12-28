@@ -190,7 +190,8 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		)
 	}
 	go refresh()
-	go runRefreshLoop(ctx, cfg.RefreshInterval, refresh)
+	kick := make(chan struct{}, 1)
+	go runRefreshLoop(ctx, cfg.RefreshInterval, fastRefresh, fastWindow, refresh, kick)
 
 	apiServer := api.NewServer(store, cfg.WebRoot)
 	if cfg.Actions {
@@ -199,7 +200,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			logger.Error("could not turn on dashboard actions", "error", err.Error())
 			return err
 		}
-		apiServer.WithActions(sessions, runner)
+		apiServer.WithActions(sessions, kickingRunner{ActionRunner: runner, kick: kick})
 		logger.Info("dashboard actions are on", "issuer", cfg.OIDC.Issuer)
 	}
 
@@ -222,17 +223,4 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	return nil
-}
-
-func runRefreshLoop(ctx context.Context, interval time.Duration, refresh func()) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			refresh()
-		}
-	}
 }
