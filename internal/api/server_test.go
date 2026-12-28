@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rotaseer/Controller/internal/actions"
 	"github.com/Rotaseer/Controller/internal/analyzer"
+	"github.com/Rotaseer/Controller/internal/auth"
 	"github.com/Rotaseer/Controller/internal/model"
 )
 
@@ -222,6 +224,35 @@ func TestSettingsReportsMissingCapabilities(t *testing.T) {
 	}
 	if body.AWS.Connected || body.EventsWatch.Enabled || body.Verification.Enabled || body.Persistence.Mode != "memory" || body.Permissions.SecretObjectsRequested {
 		t.Fatalf("settings must report what is not built: %s", response.Body.String())
+	}
+}
+
+func TestSettingsReportsActionsMode(t *testing.T) {
+	permissions := func(h http.Handler) (string, bool) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+		var body struct {
+			Permissions struct {
+				Mode                   string
+				MutationsEnabled       bool
+				SecretObjectsRequested bool
+			} `json:"permissions"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Permissions.SecretObjectsRequested {
+			t.Fatal("the server never requests Secret objects")
+		}
+		return body.Permissions.Mode, body.Permissions.MutationsEnabled
+	}
+	if mode, on := permissions(NewServer(staticReader{}).Handler()); mode != "read-only" || on {
+		t.Fatalf("without actions settings must say read-only, got %s %v", mode, on)
+	}
+	runner := fakeRunner{got: new(actions.Request), who: new(auth.Identity)}
+	if mode, on := permissions(NewServer(staticReader{}).WithActions(fakeSessions{}, runner).Handler()); mode != "actions" || !on {
+		t.Fatalf("with actions settings must say actions, got %s %v", mode, on)
 	}
 }
 

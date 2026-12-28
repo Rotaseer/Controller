@@ -270,7 +270,11 @@ func (s *Server) dependencies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, Settings(s.reader.Snapshot()))
+	settings := Settings(s.reader.Snapshot())
+	if s.sessions != nil {
+		settings["permissions"] = map[string]interface{}{"mode": "actions", "secretObjectsRequested": false, "mutationsEnabled": true}
+	}
+	writeJSON(w, http.StatusOK, settings)
 }
 
 // Settings reports what this install can and cannot do today.
