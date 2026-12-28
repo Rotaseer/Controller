@@ -1,0 +1,96 @@
+# Dex as the OIDC issuer for dashboard actions on the local k3d cluster only.
+# scripts/dev-actions.sh renders the __PLACEHOLDERS__ at apply time, so no
+# secret or hash lives in this file. The issuer host ends in .localhost: the
+# browser resolves it to 127.0.0.1 (port-forward 5556), and a CoreDNS rewrite
+# resolves it to this Service for the server pod. Same URL on both sides.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dex
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dex-config
+  namespace: dex
+type: Opaque
+stringData:
+  config.yaml: |
+    issuer: http://dex.rotaseer.localhost:5556
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    staticClients:
+      - id: rotaseer-dashboard
+        name: Rotaseer dashboard
+        secret: __CLIENT_SECRET__
+        redirectURIs:
+          - http://localhost:8080/auth/callback
+    staticPasswords:
+      - email: dev@rotaseer.local
+        username: dev
+        userID: 4f0e4c1a-5d1b-4c0e-9a55-0d6f7a1e2b01
+        hash: "__PASSWORD_HASH__"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: dex
+  labels:
+    app.kubernetes.io/name: dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dex
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.44.0
+          imagePullPolicy: IfNotPresent
+          args: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 5556
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: config
+          secret:
+            secretName: dex-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  selector:
+    app.kubernetes.io/name: dex
+  ports:
+    - name: http
+      port: 5556
+      targetPort: http

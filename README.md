@@ -330,6 +330,8 @@ To rebuild the demo data after changing the plan rules, the verifier, the CLI or
 make fixture   # writes ../UI/src/demo/fixture.json
 ```
 
+To see live dashboard buttons on the local k3d cluster, run `scripts/dev-actions.sh up`. It installs Dex and signs you in as a dev user. See [docs/dev-actions.md](docs/dev-actions.md).
+
 The end to end test in `scripts/kind-integration.sh` runs the controller, the server and the CLI against Vault on a kind cluster. It expects clones of Rotaseer/UI and Rotaseer/CLI next to this repo, or `UI_DIR` and `CLI_DIR`. `make image` builds the image with the UI from `../UI`. `scripts/demo.ps1` for Windows still exercises the ESO import view. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repos
@@ -344,6 +346,7 @@ All three are public, so CI reads the other two without a token.
 
 - [Presentation](https://riseagain-digital.github.io/rotaseer-demo/presentation/): a short slide deck on the problem and the solution. The source is `presentation/index.html` in Rotaseer/UI.
 - [docs/architecture.md](docs/architecture.md): components, CRDs, sync, rollout, plan rules, verification and the ESO import view.
+- [docs/dev-actions.md](docs/dev-actions.md): turn dashboard actions on in the local k3d cluster, and undo it.
 - [docs/threat-model.md](docs/threat-model.md): what the controller, server and CLI can reach, and the risks.
 - [docs/decision.md](docs/decision.md): the product decisions, newest first.
 - [docs/trial-2026-11-02.md](docs/trial-2026-11-02.md): a trial run against ESO and External Secrets Inc.

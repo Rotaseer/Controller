@@ -1,0 +1,17 @@
+# Helm values that turn dashboard actions on for the local k3d cluster.
+# Used by scripts/dev-actions.sh with --reuse-values. Not for real clusters.
+server:
+  actions:
+    enabled: true
+    oidc:
+      issuer: http://dex.rotaseer.localhost:5556
+      clientID: rotaseer-dashboard
+      redirectURL: http://localhost:8080/auth/callback
+      usernameClaim: email
+      # Dex static users have no groups, so people are impersonated by name.
+      groupsClaim: ""
+      prefix: ""
+    existingSecret: rotaseer-dashboard
+    impersonate:
+      users:
+        - dev@rotaseer.local

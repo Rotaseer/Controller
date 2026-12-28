@@ -1,0 +1,75 @@
+# Permissions for the dev dashboard user, for the local k3d cluster only.
+# The user may sync SyncedSecrets, edit SecretSources and restart workloads.
+# There is no rule for Secrets, so the user cannot read a value.
+# One Role per namespace; scripts/dev-actions.sh up applies, down deletes them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rotaseer-dev-actions
+  namespace: checkout
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+rules:
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets", "secretsources"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rotaseer-dev-actions
+  namespace: checkout
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: User, name: dev@rotaseer.local}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rotaseer-dev-actions}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rotaseer-dev-actions
+  namespace: billing
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+rules:
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets", "secretsources"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rotaseer-dev-actions
+  namespace: billing
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: User, name: dev@rotaseer.local}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rotaseer-dev-actions}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rotaseer-dev-actions
+  namespace: legacy
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+rules:
+  - apiGroups: ["rotaseer.io"]
+    resources: ["syncedsecrets", "secretsources"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rotaseer-dev-actions
+  namespace: legacy
+  labels: {app.kubernetes.io/part-of: rotaseer-dev-actions}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: User, name: dev@rotaseer.local}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rotaseer-dev-actions}
