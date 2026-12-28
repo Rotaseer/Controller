@@ -285,6 +285,7 @@ All routes are `GET`. List routes take `search`, `namespace`, `limit` (1 to 200)
 - `/api/v1/sources`: provider, location, mount, auth method name, `ready` (`True`, `False` or `Unknown`), reason and the number of SyncedSecrets that use it. Never auth material.
 - `/api/v1/secrets`: source, source provider, target, `keyCount`, `dataFromCount`, remote keys, refresh interval, rollout, `ready`, reason, `lastSyncTime`, `lastChangeTime`, `syncedVersions` and `managedBy`. Version ids, never values.
 - `/api/v1/credentials`, `/api/v1/credentials/{id}`, `/plan` and `/rotation`. Each item has `origin`.
+- `/api/v1/credentials/details`: every credential in full, paged like the lists. The dashboard list pages read pods and rollout from it in one request instead of one per credential.
 - `/api/v1/settings`, `/api/v1/health`, and the older ExternalSecret, workload, findings and dependency routes.
 
 ## Demo

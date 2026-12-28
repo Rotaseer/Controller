@@ -275,6 +275,7 @@ The read API is GET only. List endpoints accept `search` (up to 100 characters),
 | `/api/v1/sources` | SecretSources and ClusterSecretSources with provider, location, auth method name, readiness and the number of SyncedSecrets that use them. Never auth material |
 | `/api/v1/secrets` | SyncedSecrets with source, target, key counts, last sync, synced provider versions, rollout strategy and readiness. Never values |
 | `/api/v1/credentials` | Credentials, worst verdict first, with `origin` (`rotaseer` or `eso`) and `rotationState`. Also accepts `verdict` |
+| `/api/v1/credentials/details` | Every credential in full, as in `/api/v1/credentials/{id}`, sorted by id, with `limit` and `offset` |
 | `/api/v1/credentials/{id}` | One credential with its bindings, consumers, producers and plan |
 | `/api/v1/credentials/{id}/plan` | The rotation plan: verdict, reasons, notes, steps, max stale window |
 | `/api/v1/credentials/{id}/rotation` | The latest rotation with a proof per consumer, or `null` when none was seen |

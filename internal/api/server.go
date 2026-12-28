@@ -47,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/findings", s.findings)
 	mux.HandleFunc("GET /api/v1/dependencies/{namespace}/{externalsecret}", s.dependencies)
 	mux.HandleFunc("GET /api/v1/credentials", s.credentials)
+	mux.HandleFunc("GET /api/v1/credentials/details", s.credentialDetails)
 	mux.HandleFunc("GET /api/v1/credentials/{id}", s.credential)
 	mux.HandleFunc("GET /api/v1/credentials/{id}/plan", s.credentialPlan)
 	mux.HandleFunc("GET /api/v1/credentials/{id}/rotation", s.credentialRotation)
@@ -493,6 +494,15 @@ func (s *Server) credential(w http.ResponseWriter, r *http.Request) {
 	if credential, snapshot, ok := s.findCredential(w, r); ok {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"credential": credential, "observedAt": snapshot.CollectedAt})
 	}
+}
+
+// credentialDetails returns every credential in full, sorted by id so pages stay stable.
+// The list pages need pods and rollout for each one, and this saves a request per credential.
+func (s *Server) credentialDetails(w http.ResponseWriter, r *http.Request) {
+	snapshot := s.reader.Snapshot()
+	items := append([]model.Credential(nil), snapshot.Credentials...)
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	writeJSON(w, http.StatusOK, listResponse(items, snapshot.CollectedAt, r))
 }
 
 func (s *Server) credentialPlan(w http.ResponseWriter, r *http.Request) {

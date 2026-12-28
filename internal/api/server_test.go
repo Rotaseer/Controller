@@ -204,6 +204,23 @@ func TestCredentialRoutes(t *testing.T) {
 	if code != http.StatusOK || plan["credentialId"] != orders.ID || plan["plan"].(map[string]interface{})["verdict"] != "NEEDS_STEPS" {
 		t.Fatalf("unexpected plan: %d %v", code, plan)
 	}
+	code, all := get("/api/v1/credentials/details")
+	full, _ := all["items"].([]interface{})
+	if code != http.StatusOK || len(full) != 2 || all["total"].(float64) != 2 {
+		t.Fatalf("unexpected details: %d %v", code, all)
+	}
+	firstID, secondID := full[0].(map[string]interface{})["id"].(string), full[1].(map[string]interface{})["id"].(string)
+	if firstID >= secondID {
+		t.Fatalf("details must be sorted by id: %s, %s", firstID, secondID)
+	}
+	for _, item := range full {
+		if item.(map[string]interface{})["id"] == orders.ID && len(item.(map[string]interface{})["bindings"].([]interface{})) != 1 {
+			t.Fatalf("details must carry the bindings: %v", item)
+		}
+	}
+	if code, page := get("/api/v1/credentials/details?limit=1&offset=1"); code != http.StatusOK || page["count"].(float64) != 1 || page["items"].([]interface{})[0].(map[string]interface{})["id"] != secondID {
+		t.Fatalf("details must page like the list: %d %v", code, page)
+	}
 	if code, _ := get("/api/v1/credentials/aaaaaaaaaaaaaaaa"); code != http.StatusNotFound {
 		t.Fatalf("unknown id must return 404, got %d", code)
 	}
