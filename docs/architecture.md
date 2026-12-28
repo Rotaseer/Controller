@@ -7,7 +7,7 @@ Rotaseer is one binary, `rotaseer`, built into one image. It replaces External S
 | Component | Command | Runs as | Reads values | Writes |
 |---|---|---|---|---|
 | Sync controller | `rotaseer controller` | Deployment with its own ServiceAccount | Yes, from providers | Kubernetes Secrets it owns, status of its CRDs, events, and the pod template annotation of consumers with rollout Auto |
-| Server (API and dashboard) | `rotaseer server` | Second Deployment, same image, its own ServiceAccount | No | Nothing |
+| Server (API and dashboard) | `rotaseer server` | Second Deployment, same image, its own ServiceAccount | No | Nothing, unless dashboard actions are on. Then it writes as the signed in person |
 | CLI | `rotaseer keygen`, `encrypt`, `decrypt`, `edit`, `convert`, `get-versions`, `put` | Your laptop or CI | `decrypt` and `edit` read local files. `put` writes to a provider. `get-versions` reads metadata only | Local files, and remote versions with `put` |
 
 `cmd/rotaseer/main.go` handles `controller` and `server`. The CLI is a separate binary in [Rotaseer/CLI](https://github.com/Rotaseer/CLI), described in its [cli.md](https://github.com/Rotaseer/CLI/blob/main/docs/cli.md).
@@ -275,7 +275,7 @@ With `--actions` (chart value `server.actions.enabled`) the server adds:
 | `POST /api/v1/actions` | `{"action": "sync", "restart" or "apply", "kind", "namespace", "name", "dryRun"}`, plus `manifest`, `resourceVersion` and `takeOver` for apply |
 | `GET /api/v1/manifest?kind=&namespace=&name=` | An editable SyncedSecret or SecretSource as YAML, read as the person, without status |
 
-`sync` sets `rotaseer.io/force-sync` on a SyncedSecret, or `force-sync` on an ExternalSecret. `restart` sets `kubectl.kubernetes.io/restartedAt` on the pod template of a Deployment, StatefulSet or DaemonSet, like `kubectl rollout restart`. Both are merge patches sent as the person, with field manager `rotaseer-dashboard`, and only in the watched namespaces. `apply` is a server-side apply of a SyncedSecret or SecretSource manifest; the dry run returns a line diff and the resource version, and the real apply must send that version back. The outcome is `allowed` (dry run passed), `applied`, `unchanged`, `conflict`, `forbidden`, `not_found`, `invalid` or `failed`. Without `--actions`, `/api/v1/me` answers `{"actions": false}` and the other routes do not exist.
+`sync` sets `rotaseer.io/force-sync` on a SyncedSecret, or `force-sync` on an ExternalSecret. `restart` sets `kubectl.kubernetes.io/restartedAt` on the pod template of a Deployment, StatefulSet or DaemonSet, like `kubectl rollout restart`. Both are merge patches sent as the person, with field manager `rotaseer-dashboard`, and only in the watched namespaces. `apply` is a server-side apply of a SyncedSecret or SecretSource manifest; the dry run returns a line diff and the resource version, and the real apply must send that version back. The outcome is `allowed` (dry run passed), `applied`, `unchanged`, `conflict`, `forbidden`, `not_found`, `invalid` or `failed`. Without `--actions`, `/api/v1/me` answers `{"actions": false, "signedIn": false}` and the other routes do not exist.
 
 ## Read-only API
 

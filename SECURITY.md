@@ -15,13 +15,13 @@ The full list of permissions and the blast radius are in [docs/threat-model.md](
 - Allow only trusted users to create SecretSources, ClusterSecretSources and SyncedSecrets. A SyncedSecret can read any key its source reaches, and a SecretSource can use the cloud identity of any ServiceAccount in its namespace.
 - Scope the cloud identities used by sources to the keys they need.
 - Set `controller.rollout.auto=false` if the controller must not touch workloads.
-- The server has no authentication. Reach it through `kubectl port-forward` or another private path. Do not put it behind a public Ingress or LoadBalancer.
+- The dashboard and the read API have no login, even with dashboard actions on. Sign in protects only the changes. Reach the server through `kubectl port-forward` or another private path, and add a NetworkPolicy on a shared cluster. Do not put it behind a public Ingress or LoadBalancer.
 - The age identity in the public demo is public. Never encrypt real data to it.
 
 ## Data handling
 
 - Values and hashes of values never go into status, annotations, events, logs or the API. The `rotaseer.io/synced-versions` annotation and `status.syncedVersions` hold provider version ids only.
-- Provider errors keep a category, the operation, the key and at most a status code. The provider's error text is never shown.
+- Provider errors keep the category, the provider, the operation, the key and fixed text written by Rotaseer. The provider's error text is never shown.
 - The server projects objects into small internal types and drops raw objects. From a source spec it keeps only the provider type, where it points and the auth method name.
 - Snapshots and change history live in memory only.
 
@@ -37,4 +37,4 @@ The AWS, Azure, Vault and GCP providers are tested against fake servers only. Ru
 
 ## Reporting
 
-Do not commit kubeconfigs, service account tokens, cloud credentials, age identities, real secret values or cluster dumps. Report security issues privately to the maintainers.
+Do not commit kubeconfigs, service account tokens, cloud credentials, age identities, real secret values or cluster dumps. Report security issues privately through the Security tab of this repo.

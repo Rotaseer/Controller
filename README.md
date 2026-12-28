@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Sync secrets into Kubernetes, see every secret in one place, and rotate them with proof that each consumer picked up the new version.</p>
+<p align="center">Rotate Kubernetes secrets and prove every app picked up the new version.</p>
 
 <p align="center">
   <a href="https://github.com/Rotaseer/Controller/actions/workflows/ci.yml"><img src="https://github.com/Rotaseer/Controller/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -15,11 +15,11 @@
 
 ## What it is
 
-Rotaseer shows every secret in your cluster, tells you exactly how to rotate each one, then proves every app picked up the new value. It works on top of External Secrets Operator (ESO), with no access to Secrets, or replaces it and syncs secrets from your cloud itself. See [Use with ESO](#use-with-eso).
+Rotaseer tells you how to rotate each secret in your cluster and then checks that every app picked up the new value. It can run on top of External Secrets Operator (ESO) with no access to Secrets, or replace it and sync secrets from your cloud itself. See [Use with ESO](#use-with-eso).
 
 ## Why
 
-Rotating a secret today is guesswork. You change the value in AWS or Vault, then hope that the sync ran, that the Secret changed, and that every pod restarted. Nobody can say which apps still hold the old value, so the old one is never safely retired. Rotaseer answers three questions for each credential:
+When you rotate a secret, you change the value in AWS or Vault and hope the sync ran, the Secret changed and every pod restarted. Nobody can say which apps still hold the old value, so the old one never gets retired safely. Rotaseer answers three questions for each credential:
 
 1. Can I rotate it now, and what blocks me?
 2. What are the exact steps, in order?
@@ -49,8 +49,6 @@ It has three parts:
 - **A dashboard.** `rotaseer server` serves a read-only API and UI. It shows every source, every synced secret and every credential in the listed namespaces in one place, with a rotation plan per credential and a grade per consumer. It never sees secret values. With dashboard actions on, signed in people can also sync, restart, and create or edit SyncedSecrets and SecretSources from it, and run the rotation plan steps, as themselves, with a dry run, a diff and a confirm before each change. Writing new values stays in the CLI. See [docs/threat-model.md](docs/threat-model.md#dashboard-actions).
 - **A CLI**, in [Rotaseer/CLI](https://github.com/Rotaseer/CLI). `rotaseer encrypt`, `decrypt` and `edit` encrypt the values of YAML, JSON and dotenv files with age keys, like sops. `rotaseer convert eso` turns ESO manifests into Rotaseer manifests. `rotaseer put` and `get-versions` write and list versions of a remote key.
 
-What it keeps from the first version: the rotation plan with ordered commands, the verifier with grades A to D, the map from credential to Secret to workload, and the read-only view of ESO objects, now used as an import view.
-
 ## Public demo
 
 https://riseagain-digital.github.io/rotaseer-demo/
@@ -61,14 +59,14 @@ The demo uses fictional data for a company called Northwind Pay. It rotates `pro
 
 Each `v*` tag publishes a multi-arch image (linux/amd64 and linux/arm64) to `ghcr.io/rotaseer/controller` and the chart to `oci://ghcr.io/rotaseer/charts/rotaseer`. The chart uses the image of its own version by default.
 
-The namespaces you list must exist first, the chart adds RBAC in each of them.
+Create the namespaces you list first, because the chart adds RBAC in each of them.
 
 ```sh
 kubectl create namespace checkout
 kubectl create namespace payments
 
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.3 --namespace rotaseer --create-namespace \
+  --version 0.3.4 --namespace rotaseer --create-namespace \
   --set 'namespaces={checkout,payments}'
 ```
 
@@ -82,7 +80,7 @@ helm upgrade --install rotaseer deploy/helm/rotaseer \
   --set 'namespaces={checkout,payments}'
 ```
 
-The chart installs the `rotaseer.io` CRDs, the controller and the server. List every namespace you want Rotaseer to work in, and create them first, because the chart puts Roles in each one. There is no all namespaces mode. The CLI looks for ClusterSecretSource auth Secrets in the `rotaseer` namespace by default, so that name saves a flag.
+The chart installs the `rotaseer.io` CRDs, the controller and the server. There is no mode for all namespaces, so list each one you want Rotaseer to work in. The CLI looks for ClusterSecretSource auth Secrets in the `rotaseer` namespace by default, so that name saves a flag.
 
 Open the dashboard:
 
@@ -214,7 +212,7 @@ Keep ESO for the sync and install only the Rotaseer server. It reads ExternalSec
 
 ```sh
 helm upgrade --install rotaseer oci://ghcr.io/rotaseer/charts/rotaseer \
-  --version 0.3.3 --namespace rotaseer --create-namespace \
+  --version 0.3.4 --namespace rotaseer --create-namespace \
   --set controller.enabled=false \
   --set 'namespaces={checkout,payments}'
 ```
@@ -244,8 +242,6 @@ While both run, the dashboard shows ESO credentials next to Rotaseer ones, marke
 
 ## Rotation plan and verification
 
-For each credential, the server answers: can I rotate it now, and did every consumer pick up the new version?
-
 - **Plan.** The verdict is SAFE, NEEDS_STEPS, BLOCKED or UNKNOWN, with ordered commands for a human to run: fix, `rotaseer put`, force sync, restart, wait, verify and retire. Rotaseer prints the commands and never runs them. A Deployment, StatefulSet or DaemonSet whose SyncedSecrets all use rollout Auto gets no restart step, because the controller restarts it.
 - **Verification.** Each SyncedSecret reports the provider version it holds in `status.syncedVersions`, so the server knows the exact new and old version of a rotation. A SyncedSecret that still holds the old version shows as "still holds version X, not Y". Each consumer then gets a grade from pod start times and rollout status.
 
@@ -264,9 +260,9 @@ Retire is recommended only when every consumer is at grade B or better and the s
 - **The server never sees values.** It runs with its own ServiceAccount and has no RBAC on Secrets. It uses `get`, `list` and `watch` only.
 - **No values outside Secrets.** Values and hashes of values never go into status, annotations, events or logs. Change detection compares the new data with the current Secret in memory, and status records provider version ids only, never a value or a hash. Provider errors keep a category and fixed text only.
 - **Rollout is optional.** With `controller.rollout.auto=true`, the default, the controller also gets `list` and `patch` on Deployments, StatefulSets and DaemonSets, to set `rotaseer.io/restarted-at`. Set it to `false` to keep the controller away from workloads.
-- **The dashboard has no login unless actions are on.** Without actions it is read only; reach it through `kubectl port-forward` or another private path.
+- **The read API has no login.** Anyone who reaches the server can read the metadata it shows. With actions on, sign in protects only the changes. Reach it through `kubectl port-forward` or another private path, and add a NetworkPolicy on a shared cluster.
 
-The full picture, including what changed now that Rotaseer reads values, is in [docs/threat-model.md](docs/threat-model.md).
+What each part can reach, including the controller that reads values, is in [docs/threat-model.md](docs/threat-model.md).
 
 ## API
 
@@ -293,7 +289,7 @@ With dashboard actions on (`--actions`), the server also has `GET /api/v1/me`, `
 
 ## Status
 
-This is early software. Here is what has been tested and where.
+Rotaseer is early software. This is what has been tested so far.
 
 | Part | Tested with |
 | --- | --- |
@@ -350,7 +346,7 @@ All three are public, so CI reads the other two without a token.
 - [docs/architecture.md](docs/architecture.md): components, CRDs, sync, rollout, plan rules, verification and the ESO import view.
 - [docs/threat-model.md](docs/threat-model.md): what the controller, server and CLI can reach, and the risks.
 - [docs/decision.md](docs/decision.md): the product decisions, newest first.
-- [docs/trial-2026-11-02.md](docs/trial-2026-11-02.md): the day-30 trial against ESO and External Secrets Inc.
+- [docs/trial-2026-11-02.md](docs/trial-2026-11-02.md): a trial run against ESO and External Secrets Inc.
 - [docs/research](docs/research/README.md): the raw research behind the first decision.
 - [docs/reference](docs/reference/README.md): the original proposal, kept for history.
 - [docs/brand](docs/brand/README.md): logo files and colors.

@@ -9,7 +9,7 @@ Keep changes small and keep the security model in [docs/threat-model.md](docs/th
 - `internal/controller`: the sync engine.
 - `pkg/provider`, `pkg/crypt`, `pkg/convert`: the providers, the encrypted file format and the ESO converter. They are public because the CLI imports them, so a breaking change here needs a matching change in the CLI.
 - `internal/discovery`, `internal/analyzer`, `internal/verify`, `internal/api`: the server.
-- `deploy/helm/rotaseer`: the chart and the CRDs. 
+- `deploy/helm/rotaseer`: the chart and the CRDs.
 
 ## Local checks
 
@@ -34,9 +34,13 @@ The end to end test builds the image, installs the chart, runs Vault in dev mode
 
     bash scripts/kind-integration.sh
 
-The same steps run on k3d. With little disk in Docker Desktop, raise the eviction limits and, behind a TLS proxy, mount its CA bundle:
+The same steps run on k3d. With little disk in Docker Desktop, raise the eviction limits:
 
     E2E_RUNTIME=k3d E2E_K3D_ARGS="--k3s-arg --kubelet-arg=eviction-hard=imagefs.available<200Mi,nodefs.available<200Mi@all" bash scripts/kind-integration.sh
+
+Behind a TLS proxy, mount its CA bundle:
+
+    E2E_RUNTIME=k3d E2E_K3D_ARGS="--volume /path/to/ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt@all" bash scripts/kind-integration.sh
 
 The script uses its own kubeconfig file, so your current context stays as it is. `E2E_SKIP_BUILD=1` uses an existing `rotaseer:e2e` image, and `E2E_KEEP=1` keeps the cluster after the run.
 
