@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Rotaseer/Controller/internal/auth"
+	"github.com/Rotaseer/Controller/internal/gitops"
 )
 
 const (
@@ -244,23 +245,9 @@ func view(u *unstructured.Unstructured) string {
 	return string(b)
 }
 
-// managedBy names the GitOps tool that owns an object, from the labels and
-// annotations each tool sets.
+// managedBy names the GitOps tool that owns an object.
 func managedBy(u *unstructured.Unstructured) string {
-	annotations, labels := u.GetAnnotations(), u.GetLabels()
-	switch {
-	case annotations["argocd.argoproj.io/tracking-id"] != "" || labels["argocd.argoproj.io/instance"] != "":
-		return "Argo CD"
-	case labels["kustomize.toolkit.fluxcd.io/name"] != "" || labels["helm.toolkit.fluxcd.io/name"] != "":
-		return "Flux"
-	case labels["app.kubernetes.io/managed-by"] == "Helm" || annotations["meta.helm.sh/release-name"] != "":
-		// Helm always sets the release annotations, charts can override the label.
-		return "Helm"
-	case labels["app.kubernetes.io/instance"] != "":
-		// Argo CD label tracking sets only this label.
-		return "Argo CD"
-	}
-	return ""
+	return gitops.ManagedBy(u.GetLabels(), u.GetAnnotations())
 }
 
 func apiMessage(err error) string {

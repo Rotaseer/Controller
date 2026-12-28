@@ -179,7 +179,7 @@ flowchart LR
 2. Each object is projected into a small internal type right away. Raw objects are not cached. From a source or store spec it keeps only the provider type, where it points (region, vault URL, server and mount, or project) and the auth method name. Fake data, auth Secret names and condition messages are never read.
 3. The collector reads:
    - SecretSources and ClusterSecretSources: provider, location, auth method name, Ready state.
-   - SyncedSecrets: source, target, `data` and `dataFrom` keys, refresh interval, rollout strategy, Ready state, `syncedVersions`, `lastSyncTime` and `lastChangeTime`.
+   - SyncedSecrets: source, target, `data` and `dataFrom` keys, refresh interval, rollout strategy, Ready state, `syncedVersions`, `lastSyncTime` and `lastChangeTime`. Also `managedBy` (Argo CD, Flux or Helm), read from the labels and annotations of the SyncedSecret or ExternalSecret itself.
    - ESO objects for the import view (see below).
    - Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and bare Pods, with how they read each Secret (env, envFrom, volume, subPath).
    - Per workload: the oldest and newest Ready pod start, rollout completion, running Jobs, the `rotaseer.io/restarted-at` annotation.
@@ -283,7 +283,7 @@ With `--actions` (chart value `server.actions.enabled`) the server adds:
 All routes are `GET`. List routes take `search`, `namespace`, `limit` (1 to 200) and `offset`, and return `items`, `count`, `total` and `observedAt`. The full table is in the [README](../README.md#api).
 
 - `/api/v1/sources`: provider, location, mount, auth method name, `ready` (`True`, `False` or `Unknown`), reason and the number of SyncedSecrets that use it. Never auth material.
-- `/api/v1/secrets`: source, source provider, target, `keyCount`, `dataFromCount`, remote keys, refresh interval, rollout, `ready`, reason, `lastSyncTime`, `lastChangeTime` and `syncedVersions`. Version ids, never values.
+- `/api/v1/secrets`: source, source provider, target, `keyCount`, `dataFromCount`, remote keys, refresh interval, rollout, `ready`, reason, `lastSyncTime`, `lastChangeTime`, `syncedVersions` and `managedBy`. Version ids, never values.
 - `/api/v1/credentials`, `/api/v1/credentials/{id}`, `/plan` and `/rotation`. Each item has `origin`.
 - `/api/v1/settings`, `/api/v1/health`, and the older ExternalSecret, workload, findings and dependency routes.
 

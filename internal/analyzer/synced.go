@@ -62,6 +62,7 @@ func addSyncedSecrets(inventory Inventory, byCanonical map[string]*model.Credent
 				Rollout:         synced.Rollout,
 				LastSyncTime:    synced.LastSyncTime,
 				Consumers:       consumersOf(synced.Namespace, synced.TargetSecret, workloadsBySecret),
+				ManagedBy:       synced.ManagedBy,
 			}
 			if binding.RefreshInterval == "" {
 				binding.RefreshInterval = "1h"

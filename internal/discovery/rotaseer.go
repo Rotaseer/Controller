@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rotaseer/Controller/internal/gitops"
 	"github.com/Rotaseer/Controller/internal/model"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -93,6 +94,7 @@ func syncedSecretFrom(object map[string]interface{}) model.SyncedSecret {
 		SyncedVersions: syncedVersionsFrom(object),
 		LastSyncTime:   parseTime(lastSync), LastChangeTime: parseTime(lastChange),
 		Generation: generation, ObservedGeneration: observed,
+		ManagedBy: managedByOf(object),
 	}
 }
 
@@ -196,4 +198,11 @@ func safeVersion(value string) string {
 		}
 	}
 	return value
+}
+
+// managedByOf names the GitOps tool that owns an object, from its own labels and annotations only.
+func managedByOf(object map[string]interface{}) string {
+	labels, _, _ := unstructured.NestedStringMap(object, "metadata", "labels")
+	annotations, _, _ := unstructured.NestedStringMap(object, "metadata", "annotations")
+	return gitops.ManagedBy(labels, annotations)
 }

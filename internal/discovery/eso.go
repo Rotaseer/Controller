@@ -45,6 +45,7 @@ func externalSecretFrom(object map[string]interface{}) model.ExternalSecret {
 		Conditions:            conditions,
 		RefreshTime:           parseTime(refreshTime),
 		SyncedResourceVersion: syncedVersion,
+		ManagedBy:             managedByOf(object),
 	}
 }
 

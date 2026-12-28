@@ -163,6 +163,8 @@ func Inventory(orders ordersState) analyzer.Inventory {
 	stripe := ss("payments", "stripe-api-key", "Auto", awsProd,
 		[]model.RemoteRef{{Source: "data", SecretKey: "api-key", Key: "prod/stripe-api-key", Version: "5d0e8b1a-3f6c-4a92-b7e4-0c1d2a3b4c5d"}},
 		version("prod/stripe-api-key", "5d0e8b1a-3f6c-4a92-b7e4-0c1d2a3b4c5d", lastWeek))
+	// Argo CD owns this one, so the demo shows the GitOps banner on it.
+	stripe.ManagedBy = "Argo CD"
 	fraud := ss("fraud", "fraud-model-keys", "Auto", vault, []model.RemoteRef{{Source: "extract", Key: "fraud/model-keys"}},
 		version("fraud/model-keys", "4", lastWeek))
 	smtp := ss("notifications", "smtp-relay", "Manual", vault, data("password", "notifications/smtp", "password"),

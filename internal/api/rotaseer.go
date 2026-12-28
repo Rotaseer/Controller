@@ -39,6 +39,7 @@ type SecretSummary struct {
 	LastSyncTime    *time.Time            `json:"lastSyncTime,omitempty"`
 	LastChangeTime  *time.Time            `json:"lastChangeTime,omitempty"`
 	SyncedVersions  []model.SyncedVersion `json:"syncedVersions"`
+	ManagedBy       string                `json:"managedBy,omitempty"` // Argo CD | Flux | Helm
 }
 
 func sourceKey(kind, namespace, name string) string { return kind + "/" + namespace + "/" + name }
@@ -79,6 +80,7 @@ func SecretSummaries(snapshot model.Snapshot) []SecretSummary {
 			Ready: ready, Reason: reason,
 			LastSyncTime: synced.LastSyncTime, LastChangeTime: synced.LastChangeTime,
 			SyncedVersions: synced.SyncedVersions,
+			ManagedBy:      synced.ManagedBy,
 		}
 		if item.SyncedVersions == nil {
 			item.SyncedVersions = []model.SyncedVersion{}

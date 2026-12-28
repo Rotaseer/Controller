@@ -73,6 +73,7 @@ type SyncedSecret struct {
 	LastChangeTime     *time.Time      `json:"lastChangeTime,omitempty"`
 	Generation         int64           `json:"generation"`
 	ObservedGeneration int64           `json:"observedGeneration"`
+	ManagedBy          string          `json:"managedBy,omitempty"` // Argo CD | Flux | Helm, from the object labels and annotations
 }
 
 // SyncedVersion is the provider version id a SyncedSecret holds for one remote key.
@@ -134,6 +135,7 @@ type ExternalSecret struct {
 	SyncedResourceVersion string         `json:"syncedResourceVersion,omitempty"`
 	RemoteRefs            []RemoteRef    `json:"remoteRefs"`
 	Parent                *ObjectRef     `json:"parent,omitempty"`
+	ManagedBy             string         `json:"managedBy,omitempty"` // Argo CD | Flux | Helm
 }
 
 // RemoteRef is one remote key read by an ExternalSecret. It never holds a value.
@@ -336,6 +338,7 @@ type Binding struct {
 	StoreState       string     `json:"storeState"`
 	LastUpdatedEvent *time.Time `json:"lastUpdatedEvent,omitempty"`
 	Consumers        []Consumer `json:"consumers"`
+	ManagedBy        string     `json:"managedBy,omitempty"` // Argo CD | Flux | Helm, when a GitOps tool owns the bound object
 	// The fields below are set for SyncedSecrets only.
 	SyncReason      string     `json:"syncReason,omitempty"`      // Ready reason, such as TargetNotOwned
 	Rollout         string     `json:"rollout,omitempty"`         // Auto | Manual

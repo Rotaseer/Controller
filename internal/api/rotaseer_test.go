@@ -33,6 +33,7 @@ func rotaseerSnapshot() model.Snapshot {
 					{Source: "extract", Key: "prod/orders-extra"},
 				},
 				SyncedVersions: []model.SyncedVersion{{Key: "prod/orders-db", Version: "v2", SyncedAt: &syncedAt}},
+				ManagedBy:      "Helm",
 			},
 			{
 				Namespace: "ledger", Name: "signing", TargetSecret: "signing-key", SourceRef: model.StoreReference{Kind: "SecretSource", Namespace: "ledger", Name: "kv"},
@@ -99,9 +100,15 @@ func TestSecretsRoute(t *testing.T) {
 		len(orders["remoteKeys"].([]interface{})) != 2 || len(versions) != 1 || versions[0].(map[string]interface{})["version"] != "v2" || orders["lastSyncTime"] == nil {
 		t.Fatalf("unexpected secret row: %v", orders)
 	}
+	if orders["managedBy"] != "Helm" {
+		t.Fatalf("the secret row must say who manages it: %v", orders)
+	}
 	ledger := items[1].(map[string]interface{})
 	if ledger["ready"] != "False" || ledger["reason"] != "Unauthorized" || len(ledger["syncedVersions"].([]interface{})) != 0 {
 		t.Fatalf("unexpected secret row: %v", ledger)
+	}
+	if _, found := ledger["managedBy"]; found {
+		t.Fatalf("an object no tool owns must not send managedBy: %v", ledger)
 	}
 	if _, body := getJSON(t, handler, "/api/v1/secrets?search=orders-extra"); int(body["count"].(float64)) != 1 {
 		t.Fatalf("search must match remote keys: %v", body)

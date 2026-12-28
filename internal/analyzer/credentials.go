@@ -148,6 +148,7 @@ func newBinding(externalSecret model.ExternalSecret, ref model.RemoteRef, store 
 		SyncState:       externalSecret.SyncState,
 		StoreState:      "missing",
 		Consumers:       []model.Consumer{},
+		ManagedBy:       externalSecret.ManagedBy,
 	}
 	if binding.RefreshPolicy == "" {
 		binding.RefreshPolicy = "Periodic"
