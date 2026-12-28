@@ -317,3 +317,24 @@ func TestSettingsReportsLiveVerification(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadlineReasonExplainsTheVerdict(t *testing.T) {
+	wait := "SyncedSecrets wait up to their refresh interval. Force a sync to update the Secret now."
+	blocker := "Secret legacy/api-token exists and is not managed by Rotaseer, so legacy/api-token cannot write it."
+	cases := []struct {
+		name string
+		plan model.RotationPlan
+		want string
+	}{
+		{"blocked skips the wait line", model.RotationPlan{Verdict: analyzer.VerdictBlocked, Reasons: []string{wait, blocker}}, blocker},
+		{"unknown skips the wait line", model.RotationPlan{Verdict: analyzer.VerdictUnknown, Reasons: []string{wait, "Sync state of a/b is unknown."}}, "Sync state of a/b is unknown."},
+		{"needs steps keeps the first", model.RotationPlan{Verdict: analyzer.VerdictNeedsSteps, Reasons: []string{wait}}, wait},
+		{"only wait lines fall back to the first", model.RotationPlan{Verdict: analyzer.VerdictBlocked, Reasons: []string{wait}}, wait},
+		{"no reasons", model.RotationPlan{Verdict: analyzer.VerdictBlocked}, ""},
+	}
+	for _, c := range cases {
+		if got := headlineReason(c.plan); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

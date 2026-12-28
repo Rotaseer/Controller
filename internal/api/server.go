@@ -369,9 +369,7 @@ func Summarize(credential model.Credential, rotations map[string]model.Rotation)
 		BindingCount: len(credential.Bindings), ProducerCount: len(credential.Producers),
 		RotationState: rotations[credential.ID].State,
 	}
-	if len(credential.Plan.Reasons) > 0 {
-		summary.Reason = credential.Plan.Reasons[0]
-	}
+	summary.Reason = headlineReason(credential.Plan)
 	workloads := map[model.ObjectRef]struct{}{}
 	for _, binding := range credential.Bindings {
 		if !oneOf(binding.ExternalSecret.Namespace, summary.Namespaces...) {
@@ -384,6 +382,38 @@ func Summarize(credential model.Credential, rotations map[string]model.Rotation)
 	sort.Strings(summary.Namespaces)
 	summary.ConsumerCount = len(workloads)
 	return summary
+}
+
+// waitReasonPrefixes start the reasons that only say a change is not instant.
+// They explain a NEEDS_STEPS verdict, never a BLOCKED or UNKNOWN one.
+var waitReasonPrefixes = []string{
+	"SyncedSecrets wait up to",
+	"Periodic ExternalSecrets wait up to",
+	"OnChange ExternalSecrets do not refresh",
+	"Mounted Secret files update after",
+	"A subPath mount never receives",
+	"Environment variables are read at container start",
+	"The mounted file updates, but",
+}
+
+// headlineReason picks the plan reason that explains the verdict. For BLOCKED
+// and UNKNOWN it is the first blocker, not a generic wait line that comes first.
+func headlineReason(plan model.RotationPlan) string {
+	if len(plan.Reasons) == 0 {
+		return ""
+	}
+	if plan.Verdict == analyzer.VerdictBlocked || plan.Verdict == analyzer.VerdictUnknown {
+	reasons:
+		for _, reason := range plan.Reasons {
+			for _, prefix := range waitReasonPrefixes {
+				if strings.HasPrefix(reason, prefix) {
+					continue reasons
+				}
+			}
+			return reason
+		}
+	}
+	return plan.Reasons[0]
 }
 
 // SortedSummaries lists credentials worst verdict first, then by name.
