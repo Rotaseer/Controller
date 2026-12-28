@@ -185,6 +185,7 @@ func consumersOf(namespace, secretName string, workloadsBySecret map[string][]mo
 				OldestReadyPodStart: workload.OldestReadyPodStart,
 				RolloutComplete:     workload.RolloutComplete,
 				Running:             workload.Running,
+				Pods:                workload.Pods,
 			}
 			identity := consumer.Workload.Kind + "/" + consumer.Workload.Name + "/" + consumer.Mode + "/" + consumer.Container
 			if _, ok := seen[identity]; ok {

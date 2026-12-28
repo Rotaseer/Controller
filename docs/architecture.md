@@ -199,6 +199,7 @@ A credential is one remote value in one store. It is not a SyncedSecret or an Ex
 - `eso`: read by ExternalSecrets. The key is provider, region, store reference and `remoteRef.key`.
 - The ID is 16 lowercase base32 characters from a sha256 of the canonical key.
 - Every SyncedSecret or ExternalSecret entry that reads the key is a binding. A binding leads to a target Secret name, and from there to the workloads that read that Secret. A SyncedSecret binding also carries its rollout strategy, the provider version it holds, when it synced that version, and the version it held before when that is known.
+- Each consumer lists the pods of its workload, at most 50, with name, phase, readiness, restart count, start time and a waiting reason such as `CrashLoopBackOff`. The dashboard compares the start time with the time the Secret got its version, so it can show which pods still run with an older value.
 
 ## Plan rules
 

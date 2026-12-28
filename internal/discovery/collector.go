@@ -456,15 +456,21 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 			index := register("Pod", pod.ObjectMeta, corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}, false)
 			result[index].Running = pod.Status.Phase == corev1.PodRunning || pod.Status.Phase == corev1.PodPending
 		}
-		if pod.Status.StartTime == nil {
-			continue
-		}
 		ownerUIDs := map[types.UID]struct{}{pod.UID: {}}
 		for _, owner := range pod.OwnerReferences {
 			ownerUIDs[owner.UID] = struct{}{}
 			if parentUID := secondaryOwner[owner.UID]; parentUID != "" {
 				ownerUIDs[parentUID] = struct{}{}
 			}
+		}
+		view := podView(pod)
+		for uid := range ownerUIDs {
+			if index, ok := ownerUIDToIndex[uid]; ok && len(result[index].Pods) < model.MaxPodsPerWorkload {
+				result[index].Pods = append(result[index].Pods, view)
+			}
+		}
+		if pod.Status.StartTime == nil {
+			continue
 		}
 		start := pod.Status.StartTime.UTC()
 		ready := podReady(pod)
@@ -482,7 +488,35 @@ func (c *Collector) collectWorkloads(ctx context.Context, namespace string) ([]m
 			}
 		}
 	}
+	for i := range result {
+		sort.Slice(result[i].Pods, func(a, b int) bool { return result[i].Pods[a].Name < result[i].Pods[b].Name })
+	}
 	return result, nil
+}
+
+// podView keeps the pod state the dashboard shows: phase, readiness, restarts and why it waits.
+func podView(pod *corev1.Pod) model.Pod {
+	view := model.Pod{Name: pod.Name, Phase: string(pod.Status.Phase), Ready: podReady(pod)}
+	if view.Phase == "" {
+		view.Phase = "Unknown"
+	}
+	if pod.Status.StartTime != nil {
+		start := pod.Status.StartTime.UTC()
+		view.StartedAt = &start
+	}
+	for _, status := range pod.Status.ContainerStatuses {
+		view.Restarts += status.RestartCount
+		if view.Reason == "" && status.State.Waiting != nil {
+			view.Reason = status.State.Waiting.Reason
+		}
+	}
+	if view.Reason == "" && pod.Status.Reason != "" {
+		view.Reason = pod.Status.Reason
+	}
+	if pod.DeletionTimestamp != nil {
+		view.Reason = "Terminating"
+	}
+	return view
 }
 
 func podReady(pod *corev1.Pod) bool {

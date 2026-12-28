@@ -176,7 +176,7 @@ func Inventory(orders ordersState) analyzer.Inventory {
 	legacyStore := model.StoreReference{Kind: "ClusterSecretStore", Name: "aws-legacy"}
 	deployment := func(namespace, name string, references ...model.SecretReference) model.Workload {
 		return model.Workload{Kind: "Deployment", Namespace: namespace, Name: name, SecretReferences: references,
-			LastObservedPodStart: at(lastWeek), OldestReadyPodStart: at(lastWeek), RolloutComplete: true}
+			LastObservedPodStart: at(lastWeek), OldestReadyPodStart: at(lastWeek), RolloutComplete: true, Pods: pods(name, 2)}
 	}
 	env := func(secret, container string) model.SecretReference {
 		return model.SecretReference{SecretName: secret, Mechanism: "environment", ContainerName: container}
@@ -185,6 +185,13 @@ func Inventory(orders ordersState) analyzer.Inventory {
 	checkoutAPI.VerifyURL = "http://checkout-api.checkout.svc:8080/healthz/db"
 	mailer := deployment("notifications", "mailer", model.SecretReference{SecretName: "smtp-relay", Mechanism: "secret-volume", VolumeName: "smtp"})
 	mailer.ReloadHint = "hot"
+	mailer.Pods = mailer.Pods[:1]
+	checkoutAPI.Pods = pods("checkout-api", 3)
+	ledgerAPI := deployment("ledger", "ledger-api", model.SecretReference{SecretName: "ledger-signing-key", Mechanism: "secret-volume", VolumeName: "signing-key"})
+	ledgerAPI.Pods[1].Restarts = 4
+	warehouseLoader := deployment("analytics", "warehouse-loader", model.SecretReference{SecretName: "warehouse-loader", Mechanism: "secret-volume", VolumeName: "sa"})
+	warehouseLoader.Pods = []model.Pod{{Name: "warehouse-loader-6f4c8d9b7-q2xkp", Phase: "Pending", Reason: "ContainerCreating"}}
+	warehouseLoader.OldestReadyPodStart, warehouseLoader.RolloutComplete = nil, false
 
 	return analyzer.Inventory{
 		Sources: []model.Source{
@@ -210,12 +217,12 @@ func Inventory(orders ordersState) analyzer.Inventory {
 		Workloads: []model.Workload{
 			checkoutAPI,
 			deployment("billing", "invoice-worker", model.SecretReference{SecretName: "orders-db", Mechanism: "secret-volume", VolumeName: "db-password", SubPath: true}),
-			deployment("ledger", "ledger-api", model.SecretReference{SecretName: "ledger-signing-key", Mechanism: "secret-volume", VolumeName: "signing-key"}),
+			ledgerAPI,
 			deployment("payments", "payments-api", env("stripe-api-key", "api")),
 			deployment("fraud", "scoring-api", model.SecretReference{SecretName: "fraud-model-keys", Mechanism: "environment-from", ContainerName: "scoring"}),
 			mailer,
 			{Kind: "CronJob", Namespace: "reporting", Name: "nightly-export", SecretReferences: []model.SecretReference{env("reports-readonly-db", "export")}},
-			deployment("analytics", "warehouse-loader", model.SecretReference{SecretName: "warehouse-loader", Mechanism: "secret-volume", VolumeName: "sa"}),
+			warehouseLoader,
 			deployment("legacy", "partner-gateway", env("partner-webhook", "gateway")),
 		},
 	}
@@ -460,4 +467,14 @@ func cliDemo() (CLIDemo, error) {
 			Issues:  issues,
 		},
 	}, nil
+}
+
+// pods makes count ready pods with names shaped like a Deployment's, started last week.
+func pods(workload string, count int) []model.Pod {
+	suffixes := []string{"4kq8z", "m2v7c", "x9t3p"}
+	result := make([]model.Pod, 0, count)
+	for i := 0; i < count; i++ {
+		result = append(result, model.Pod{Name: workload + "-5d8f7b6c9-" + suffixes[i], Phase: "Running", Ready: true, StartedAt: at(lastWeek)})
+	}
+	return result
 }

@@ -190,7 +190,22 @@ type Workload struct {
 	LastReloadedAt  *time.Time `json:"lastReloadedAt,omitempty"`
 	// RestartedAt is the rotaseer.io/restarted-at pod template annotation set by the controller.
 	RestartedAt *time.Time `json:"restartedAt,omitempty"`
-	UID         string     `json:"-"`
+	// Pods are the pods this workload owns, at most MaxPodsPerWorkload, sorted by name.
+	Pods []Pod  `json:"pods,omitempty"`
+	UID  string `json:"-"`
+}
+
+// MaxPodsPerWorkload caps the pods kept per workload so a large DaemonSet does not bloat the snapshot.
+const MaxPodsPerWorkload = 50
+
+// Pod is what the dashboard shows for one pod. Names and states only, never the spec or logs.
+type Pod struct {
+	Name      string     `json:"name"`
+	Phase     string     `json:"phase"` // Pending | Running | Succeeded | Failed | Unknown
+	Ready     bool       `json:"ready"`
+	Reason    string     `json:"reason,omitempty"` // a waiting reason such as CrashLoopBackOff, or Terminating
+	Restarts  int32      `json:"restarts"`
+	StartedAt *time.Time `json:"startedAt,omitempty"`
 }
 
 type SecretReference struct {
@@ -339,6 +354,7 @@ type Consumer struct {
 	OldestReadyPodStart *time.Time `json:"oldestReadyPodStart,omitempty"`
 	RolloutComplete     bool       `json:"rolloutComplete"`
 	Running             bool       `json:"running,omitempty"`
+	Pods                []Pod      `json:"pods,omitempty"`
 }
 
 type RotationPlan struct {

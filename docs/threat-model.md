@@ -89,6 +89,8 @@ Rendered from the chart and checked by `scripts/check-chart-rbac.sh` in CI.
 
 **Server, Role in each listed namespace:** `list` on ESO objects, apps workloads, replicasets, jobs, cronjobs and pods; `list` and `watch` on core `events`; `get`, `list` and `watch` on `syncedsecrets` and `secretsources`.
 
+From each pod the server keeps only the name, phase, readiness, restart count, start time and a waiting reason, at most 50 per workload. It never keeps the pod spec, env values, container messages or logs.
+
 **Server, ClusterRole:** `list` on ESO cluster objects; `get`, `list`, `watch` on `clustersecretsources`.
 
 The check fails the build on:

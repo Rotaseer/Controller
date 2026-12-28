@@ -283,11 +283,13 @@ func TestCredentialsGroupAcrossNamespacesByStoreAndKey(t *testing.T) {
 		Store: &model.StoreReference{Kind: "SecretStore", Namespace: "team", Name: "local"}})
 	override.StoreReference = model.StoreReference{Kind: "ClusterSecretStore", Name: "aws-prod"}
 	cronRun := testWorkload("Job", "a", "nightly-123", env("db"))
+	apiWithPods := testWorkload("Deployment", "a", "api", env("db"))
+	apiWithPods.Pods = []model.Pod{{Name: "api-1", Phase: "Running", Ready: true}}
 	cronRun.ParentKind = "CronJob"
 	credentials := Credentials(Inventory{
 		Stores:                 []model.Store{testStore(), namespaced},
 		ExternalSecrets:        []model.ExternalSecret{testES("a", "db", testRef("prod/db")), testES("b", "db", testRef("prod/db")), override},
-		Workloads:              []model.Workload{testWorkload("Deployment", "a", "api", env("db")), cronRun},
+		Workloads:              []model.Workload{apiWithPods, cronRun},
 		ClusterExternalSecrets: []model.ClusterExternalSecret{{Name: "shared-db", ExternalSecretName: "db", ProvisionedNamespaces: []string{"a", "b"}}},
 	})
 	if len(credentials) != 2 {
@@ -316,6 +318,9 @@ func TestCredentialsGroupAcrossNamespacesByStoreAndKey(t *testing.T) {
 	}
 	if len(first.Consumers) != 1 || first.Consumers[0].Workload.Name != "api" || first.Consumers[0].Mode != "env" {
 		t.Fatalf("Jobs owned by a CronJob must not be separate consumers: %#v", first.Consumers)
+	}
+	if len(first.Consumers[0].Pods) != 1 || first.Consumers[0].Pods[0].Name != "api-1" {
+		t.Fatalf("consumer should carry the workload pods: %#v", first.Consumers[0])
 	}
 }
 
